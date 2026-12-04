@@ -1,0 +1,156 @@
+import Foundation
+
+/// Camera root such as `http://192.168.1.2:8080`. CCAPI paths are appended by the client.
+enum CameraAddress {
+    /// Address used in Canon's own CCAPI examples. Cameras acting as a Wi-Fi access point often use it; the camera screen wins if it shows something else.
+    static let commonExample = "http://192.168.1.2:8080"
+
+    static func rootURL(from raw: String) throws -> URL {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { throw CCAPIError.invalidAddress }
+        if !text.contains("://") {
+            text = "http://\(text)"
+        }
+        guard var components = URLComponents(string: text) else { throw CCAPIError.invalidAddress }
+        guard let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            throw CCAPIError.invalidAddress
+        }
+        components.scheme = scheme
+        guard let host = components.host, !host.isEmpty else { throw CCAPIError.invalidAddress }
+        if components.port == nil {
+            components.port = 8080
+        }
+        components.user = nil
+        components.password = nil
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        guard let url = components.url else { throw CCAPIError.invalidAddress }
+        return url
+    }
+
+    static func displayString(for url: URL) -> String {
+        var text = url.absoluteString
+        while text.hasSuffix("/") {
+            text.removeLast()
+        }
+        return text
+    }
+}
+
+enum CCAPIName {
+    static let aperture = "av"
+    static let shutter = "tv"
+    static let iso = "iso"
+    /// Exposure compensation. CCAPI calls this setting "exposure".
+    static let exposure = "exposure"
+    static let whiteBalance = "wb"
+}
+
+struct CCAPIDevice: Equatable {
+    var productName: String?
+    var firmwareVersion: String?
+    var batteryLevel: String?
+}
+
+struct CCAPISetting: Equatable {
+    var name: String
+    var version: String
+    var value: String
+    var ability: [String]
+}
+
+struct CameraSettings: Equatable {
+    var aperture: CCAPISetting?
+    var shutter: CCAPISetting?
+    var iso: CCAPISetting?
+    var exposure: CCAPISetting?
+    var whiteBalance: CCAPISetting?
+}
+
+enum CCAPIError: Error, Equatable {
+    case invalidAddress
+    case unreachable
+    case timedOut
+    case insecureHTTPBlocked
+    case unauthorized
+    case requestFailed(status: Int, message: String?)
+    case notCCAPI
+    case unexpectedResponse
+    case noJPEG
+    case cancelled
+
+    var userMessage: String {
+        switch self {
+        case .invalidAddress:
+            return "相机地址无效。请输入类似 http://192.168.1.2:8080 的局域网地址。"
+        case .unreachable:
+            return "找不到相机。请确认手机已加入相机 Wi-Fi，并且相机已打开 CCAPI。"
+        case .timedOut:
+            return "相机没有及时响应。请靠近相机后再试。"
+        case .insecureHTTPBlocked:
+            return "系统拦截了明文 HTTP。请使用相机的局域网地址。"
+        case .unauthorized:
+            return "相机拒绝访问。应用里没有内置密码或密钥；如果相机设置了访问密码，请先在相机上关闭。"
+        case .requestFailed(let status, let message):
+            if let friendly = CCAPIParsing.localizedCameraMessage(message) {
+                return friendly
+            }
+            if status == 404 {
+                return "这台相机没有提供这个 CCAPI 接口。"
+            }
+            if status == 0 {
+                return "相机没有接受这个设置。"
+            }
+            return "相机返回了错误（HTTP \(status)）。"
+        case .notCCAPI:
+            return "这个地址没有返回 CCAPI。请核对 IP 和端口，一般是 8080。"
+        case .unexpectedResponse:
+            return "相机的响应无法识别。"
+        case .noJPEG:
+            return "没有找到可下载的 JPEG。如果相机只保存 RAW，请改成 JPEG 或 RAW+JPEG。"
+        case .cancelled:
+            return "操作已取消。"
+        }
+    }
+}
+
+enum CCAPIText {
+    static func whiteBalance(_ token: String) -> String {
+        switch token {
+        case "auto": return "自动"
+        case "awbwhite": return "自动（白色优先）"
+        case "daylight": return "日光"
+        case "shade": return "阴影"
+        case "cloudy": return "阴天"
+        case "tungsten": return "白炽灯"
+        case "whitefluorescent": return "白色荧光灯"
+        case "fluorescent": return "荧光灯"
+        case "flash": return "闪光灯白平衡"
+        case "custom": return "自定义"
+        case "colortemp": return "色温"
+        default: return token
+        }
+    }
+
+    static func battery(_ level: String) -> String {
+        switch level.lowercased() {
+        case "full": return "电量充足"
+        case "high": return "电量高"
+        case "half": return "电量大约一半"
+        case "quarter": return "电量偏低"
+        case "low": return "电量低"
+        case "empty", "none": return "电量耗尽"
+        default:
+            if let number = Int(level) { return "电量 \(number)%" }
+            return "电量 \(level)"
+        }
+    }
+
+    static func settingValue(_ setting: CCAPISetting) -> String {
+        if setting.name == CCAPIName.whiteBalance {
+            return whiteBalance(setting.value)
+        }
+        return setting.value
+    }
+}
