@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于通过 Wi-Fi 连接佳能相机，并使用相机自带的 CCAPI。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于从相册选择照片，生成人像优化和临时风格。</string>
+</dict>
+</plist>
