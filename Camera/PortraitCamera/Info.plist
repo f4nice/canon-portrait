@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>用于识别 USB 佳能相机，接收拍摄的新照片，并在你允许后控制机身。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -10,6 +12,6 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于通过 Wi-Fi 连接佳能相机，并使用相机自带的 CCAPI。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>用于从相册选择照片，生成人像优化和临时风格。</string>
+	<string>用于从外接相机读取拍摄的新照片，或从相册选择照片以分析和预览风格。</string>
 </dict>
 </plist>

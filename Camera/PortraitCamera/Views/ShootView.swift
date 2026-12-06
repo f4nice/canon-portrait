@@ -18,7 +18,7 @@ struct ShootView: View {
                                 .scaledToFit()
                                 .padding(4)
                         } else {
-                            Text(model.isConnected
+                            Text(model.activeLink == .usb ? "USB 收图模式：在机身取景，拍摄后在这里查看照片。" : model.isConnected
                                  ? (model.liveViewMessage == nil ? "正在获取实时取景…" : "实时取景暂不可用，仍可接收机身新照片")
                                  : "连接相机后，这里会显示取景画面")
                                 .foregroundStyle(.white.opacity(0.85))
@@ -64,7 +64,7 @@ struct ShootView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(!model.isConnected || !model.eventReady || model.isProcessingPhoto)
+                    .disabled(!model.canUseAppShutter || !model.eventReady || model.isProcessingPhoto)
                     .accessibilityIdentifier("camera.shutter")
 
                     if !model.isConnected {

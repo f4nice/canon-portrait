@@ -8,30 +8,43 @@ struct ConnectView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("手机先加入相机的 Wi-Fi，再填写相机地址。佳能文档里的示例是 \(CameraAddress.commonExample)，相机当热点时经常是这个地址，以相机屏幕显示的为准。")
-                        .foregroundStyle(.secondary)
-
-                    TextField("相机地址", text: $form.addressText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
-                        .accessibilityIdentifier("camera.address")
-                        .submitLabel(.go)
-                        .padding(12)
-                        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-                        .disabled(model.isConnected || model.phase == .connecting)
-                        .onSubmit { Task { await model.connect() } }
-
-                    Button("填入常见热点地址") {
-                        model.useCommonAddress()
+                    Picker("连接方式", selection: $form.preferredLink) {
+                        ForEach(CameraLink.allCases) { link in Text(link.rawValue).tag(link) }
                     }
-                    .buttonStyle(.bordered)
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("camera.transport")
                     .disabled(model.isConnected || model.phase == .connecting)
+
+                    if model.preferredLink != .wifi {
+                        Text("USB：用数据线连接相机与 iPhone。R5 Mark II 在「选择USB连接应用程序」中选「照片导入/遥控」。")
+                            .foregroundStyle(.secondary)
+                    }
+                    if model.preferredLink != .usb {
+                        Text("Wi-Fi：手机加入相机的 Wi-Fi，填入机身「Camera Control API」显示的地址。蓝牙可用于佳能 Camera Connect 配对。")
+                            .foregroundStyle(.secondary)
+
+                        TextField("相机地址", text: $form.addressText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .textContentType(.URL)
+                            .accessibilityIdentifier("camera.address")
+                            .submitLabel(.go)
+                            .padding(12)
+                            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                            .disabled(model.isConnected || model.phase == .connecting)
+                            .onSubmit { Task { await model.connect() } }
+
+                        Button("填入常见热点地址") {
+                            model.useCommonAddress()
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.isConnected || model.phase == .connecting)
+                    }
 
                     Button {
                         Task {
-                            if model.isConnected {
+                            if model.isConnected || model.phase == .connecting {
                                 model.disconnect()
                             } else {
                                 await model.connect()
@@ -41,7 +54,7 @@ struct ConnectView: View {
                         if model.phase == .connecting {
                             HStack {
                                 ProgressView()
-                                Text("正在连接")
+                                Text("取消连接")
                             }
                             .frame(maxWidth: .infinity)
                         } else {
@@ -52,7 +65,20 @@ struct ConnectView: View {
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("camera.connect")
                     .controlSize(.large)
-                    .disabled(model.phase == .connecting || model.isCapturing)
+                    .disabled(model.isCapturing)
+
+                    if let link = model.activeLink {
+                        Label("当前连接：\(link.rawValue)", systemImage: link == .usb ? "cable.connector" : "wifi")
+                            .accessibilityIdentifier("camera.activeTransport")
+                    }
+                    if model.activeLink == .usb {
+                        if !model.usbControlsGranted {
+                            Button("检查 USB 快门与调参能力") { Task { await model.inspectUSBControls() } }
+                                .buttonStyle(.bordered)
+                                .disabled(model.usbControlChecks)
+                        }
+                        if let message = model.usbControlMessage { StatusText(text: message) }
+                    }
 
                     if let detail = model.connectionDetail {
                         StatusText(text: detail)

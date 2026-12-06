@@ -52,6 +52,11 @@ compile_and_run workflow_check \
     Camera/PortraitCamera/App/PhotoWorkflowState.swift \
     Camera/Tools/workflow_check.swift
 
+compile_and_run usb_transport_check \
+    "${ccapi_sources[@]}" \
+    Camera/PortraitCamera/USB/PTPProperties.swift \
+    Camera/Tools/usb_transport_check.swift
+
 compile_and_run event_transport_check \
     "${ccapi_sources[@]}" \
     Camera/PortraitCamera/CCAPI/CCAPIClient.swift \

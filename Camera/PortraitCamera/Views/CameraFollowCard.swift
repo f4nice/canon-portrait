@@ -17,8 +17,10 @@ struct CameraFollowCard: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Toggle("自动调整下一张", isOn: Binding(
-                get: { model.autoAdjustEnabled }, set: { model.setAutoAdjustEnabled($0) }
+                get: { model.automaticAdjustmentActive },
+                set: { model.setAutoAdjustEnabled($0) }
             ))
+            .disabled(model.activeLink == .usb && !model.canAdjustCamera)
             .accessibilityIdentifier("camera.autoAdjust")
             Text("只尝试曝光补偿和白平衡，使用机身允许值并读回确认。原片不变，闪光只给建议。")
                 .font(.footnote)

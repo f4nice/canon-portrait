@@ -462,11 +462,13 @@ actor CCAPIClient {
                     lastError = .requestFailed(status: info.status, message: CCAPIParsing.message(in: info.data))
                     continue
                 }
-                guard CCAPIParsing.jsonObject(from: info.data) != nil else {
+                var device = CCAPIParsing.device(from: info.data)
+                guard [device.productName, device.firmwareVersion].compactMap({ $0 }).contains(where: {
+                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }) else {
                     lastError = .notCCAPI
                     continue
                 }
-                var device = CCAPIParsing.device(from: info.data)
                 if let battery = try? await perform(
                     session: session,
                     root: root,
@@ -516,6 +518,7 @@ actor CCAPIClient {
 
     private static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
+        configuration.allowsCellularAccess = false
         configuration.timeoutIntervalForRequest = 12
         configuration.timeoutIntervalForResource = 60
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData

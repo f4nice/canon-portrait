@@ -23,6 +23,24 @@ final class AppModel {
         }
     }
     var addressText: String = CameraAddress.commonExample
+    var preferredLink: CameraLink = .automatic
+    private(set) var activeLink: CameraLink?
+    private var usb: USBCameraSession?
+    private(set) var usbControlChecks = false
+    private var usbWantsAdjustment = false
+    private(set) var usbControlMessage: String?
+    private(set) var usbControlsGranted = false
+
+    var canUseAppShutter: Bool { activeLink == .wifi || (usb?.controls.canCapture == true) }
+    var canAdjustCamera: Bool {
+        activeLink == .wifi || (usb?.controls.canWrite(.exposure) == true && settings.exposure?.ability.isEmpty == false)
+            || (usb?.controls.canWrite(.whiteBalance) == true && settings.whiteBalance?.ability.isEmpty == false)
+    }
+    var automaticAdjustmentActive: Bool { activeLink == .usb ? usbWantsAdjustment && canAdjustCamera : autoAdjustEnabled }
+    private var photoSource: (any CameraPhotoSource)? {
+        if let client { return client }
+        return usb
+    }
 
     private(set) var phase: ConnectionPhase = .disconnected
     private(set) var device = CCAPIDevice()
@@ -105,7 +123,7 @@ final class AppModel {
     var isProcessingPhoto: Bool { photoWorkflow.isBusy || isRendering || isCapturing || workerTask != nil }
 
     var isConnected: Bool {
-        client != nil && phase == .connected
+        activeLink != nil && phase == .connected
     }
 
     func useCommonAddress() {
@@ -122,6 +140,13 @@ final class AppModel {
         clearLiveViewAnalysis()
         let previous = client
         client = nil
+        usb?.close()
+        usb = nil
+        activeLink = nil
+        usbControlChecks = false
+        usbWantsAdjustment = false
+        usbControlsGranted = false
+        usbControlMessage = nil
         phase = .connecting
         connectionDetail = "正在连接…"
         settings = CameraSettings()
@@ -129,6 +154,39 @@ final class AppModel {
         await previous?.shutdown()
         guard requestedConnectionID == connectionID, phase == .connecting else { return }
 
+        let preference = preferredLink
+        var usbIssue: String?
+        if preference != .wifi {
+            let candidate = USBCameraSession()
+            usb = candidate
+            connectionDetail = "正在查找 USB 佳能相机…"
+            do {
+                try await candidate.open(discoveryTime: .seconds(preference == .automatic ? 2 : 6))
+                guard requestedConnectionID == connectionID, phase == .connecting else { candidate.close(); return }
+                candidate.onRemoval = { [weak self] in
+                    guard let self, self.connectionID == requestedConnectionID else { return }
+                    self.disconnect()
+                    self.connectionDetail = "USB 相机已断开。重新连接后可再次检测。"
+                }
+                device = CCAPIDevice(productName: candidate.name)
+                activeLink = .usb
+                phase = .connected
+                connectionDetail = "已通过 USB 打开相机会话。进入拍摄模式可接收机身新增的 JPEG。"
+                startEventMonitor()
+                return
+            } catch {
+                candidate.close()
+                guard requestedConnectionID == connectionID, phase == .connecting else { return }
+                usb = nil
+                usbIssue = error.localizedDescription
+                if preference == .usb {
+                    phase = .failed
+                    connectionDetail = usbIssue
+                    return
+                }
+            }
+        }
+        connectionDetail = "正在验证 Wi-Fi 相机的 CCAPI 地址…"
         do {
             let root = try CameraAddress.rootURL(from: addressText)
             let connected = try await CCAPIClient.connect(root: root)
@@ -139,6 +197,8 @@ final class AppModel {
                 return
             }
             client = connected
+            activeLink = .wifi
+            automaticEnabledAt = autoAdjustEnabled ? Date() : nil
             device = newDevice
             settings = newSettings
             phase = .connected
@@ -157,7 +217,27 @@ final class AppModel {
             guard requestedConnectionID == connectionID else { return }
             client = nil
             phase = .failed
-            connectionDetail = message(from: error)
+            connectionDetail = [usbIssue, message(from: error)].compactMap { $0 }.joined(separator: "\n")
+        }
+    }
+
+    func inspectUSBControls() async {
+        guard let usb, activeLink == .usb, !usbControlChecks else { return }
+        let id = connectionID
+        usbControlChecks = true
+        defer { if id == connectionID { usbControlChecks = false } }
+        do {
+            try await usb.enableControls()
+            let available = await usb.currentSettings()
+            guard id == connectionID else { return }
+            settings = available
+            usbControlsGranted = true
+            let features = [canUseAppShutter ? "App 快门" : nil,
+                            usb.controls.canWrite(.exposure) && available.exposure?.ability.isEmpty == false ? "曝光补偿" : nil,
+                            usb.controls.canWrite(.whiteBalance) && available.whiteBalance?.ability.isEmpty == false ? "白平衡" : nil].compactMap { $0 }
+            usbControlMessage = features.isEmpty ? "机身未报告可用的标准 PTP 控制，USB 可继续收图。" : "机身报告支持：" + features.joined(separator: "、")
+        } catch {
+            if id == connectionID { usbControlMessage = "USB 控制检查未完成。" + error.localizedDescription }
         }
     }
 
@@ -167,6 +247,11 @@ final class AppModel {
         connectionID = UUID()
         let previous = client
         client = nil
+        usb?.close()
+        usb = nil
+        activeLink = nil
+        usbControlsGranted = false
+        usbControlMessage = nil
         phase = .disconnected
         connectionDetail = "已断开。"
         device = CCAPIDevice()
@@ -191,8 +276,14 @@ final class AppModel {
     }
 
     func setAutoAdjustEnabled(_ enabled: Bool) {
-        guard autoAdjustEnabled != enabled else { return }
-        autoAdjustEnabled = enabled
+        if activeLink == .usb {
+            guard canAdjustCamera, usbWantsAdjustment != enabled else { return }
+            usbWantsAdjustment = enabled
+            if enabled { usb?.discardBufferedBeforeEnablingAdjustment() }
+        } else {
+            guard autoAdjustEnabled != enabled else { return }
+            autoAdjustEnabled = enabled
+        }
         automaticEnabledAt = enabled ? Date() : nil
         adjustmentRevision &+= 1
         adjustmentLog = [enabled ? "已开启。只对后续新照片尝试调整下一张设置。" : "已暂停自动调参，仍可接收、分析和预览新照片。"]
@@ -213,7 +304,7 @@ final class AppModel {
 
     func capture() async {
         guard !isProcessingPhoto else { return }
-        guard let client, isConnected, foregroundActive, eventReady else {
+        guard let client = photoSource, canUseAppShutter, isConnected, foregroundActive, eventReady else {
             shootMessage = "请先连接相机并等待新照片接收就绪。"
             return
         }
@@ -287,6 +378,26 @@ final class AppModel {
         }
     }
 
+    func usbPhotoChoices() throws -> [USBPhotoChoice] {
+        guard let usb, activeLink == .usb else { throw USBLinkError.disconnected }
+        return try usb.jpegChoices()
+    }
+
+    func importUSBPhoto(_ photo: USBPhotoChoice) async {
+        guard let usb, activeLink == .usb, tab == .results, !isProcessingPhoto,
+              photoWorkflow.begin(.importing) else { return }
+        let epoch = followEpoch
+        let valid = { self.followEpoch == epoch && self.tab == .results && self.foregroundActive && self.usb === usb }
+        defer { photoWorkflow.finish(); startPhotoWorker() }
+        do {
+            let data = try await usb.read(photo)
+            guard valid() else { return }
+            await present(data: data, note: "已从 USB 相机读取所选原片。", source: "USB 导入 · \(photo.name)", valid: valid)
+        } catch {
+            if valid() { resultMessage = error.localizedDescription }
+        }
+    }
+
     func select(preset: StylePreset) {
         guard !isProcessingPhoto else { return }
         selectedPreset = preset
@@ -350,6 +461,7 @@ final class AppModel {
     }
 
     private func invalidateFollow(reason: String) {
+        usb?.setReceiving(false)
         if adjustmentInFlight { adjustmentLog.append("先前已发送的设置结果待核对，模式变化后不再发送后续设置。") }
         followEpoch = UUID() // Invalidate before cancelling any asynchronous work.
         eventReady = false
@@ -365,7 +477,8 @@ final class AppModel {
     }
 
     private func startEventMonitor() {
-        guard isConnected, foregroundActive, tab == .shoot, eventTask == nil, let client else { return }
+        guard isConnected, foregroundActive, tab == .shoot, eventTask == nil, let client = photoSource else { return }
+        usb?.setReceiving(true)
         let epoch = followEpoch
         eventTask = Task { [weak self] in
             guard let self else { return }
@@ -385,7 +498,7 @@ final class AppModel {
     }
 
     /// All event reads, including pre-write checks, share this single in-flight task.
-    private func pollEvents(using client: CCAPIClient, epoch: UUID, freshAfter: Date? = nil) async throws {
+    private func pollEvents(using client: any CameraPhotoSource, epoch: UUID, freshAfter: Date? = nil) async throws {
         while let running = pollTask {
             try await running.task.value
             guard accepts(epoch) else { throw CCAPIError.cancelled }
@@ -467,7 +580,7 @@ final class AppModel {
     private func startPhotoWorker() {
         guard workerTask == nil, !photoWorkflow.isBusy, !isRendering, !isTriggeringShutter,
               foregroundActive, eventReady, isConnected, followState.pendingCount > 0,
-              let client else { return }
+              let client = photoSource else { return }
         let id = UUID()
         let epoch = followEpoch
         workerID = id
@@ -497,12 +610,13 @@ final class AppModel {
     private func mayAdjust(_ ticket: FollowPhotoTicket, epoch: UUID, revision: UInt64) -> Bool {
         let age = Date().timeIntervalSince(ticket.receivedAt)
         guard let enabledAt = automaticEnabledAt, ticket.receivedAt >= enabledAt else { return false }
+        if usb?.wasBufferedBeforeAdjustment(ticket.locator) == true { return false }
         return current(ticket, epoch: epoch) && followState.mayAdjust(ticket)
-            && autoAdjustEnabled && adjustmentRevision == revision
+            && automaticAdjustmentActive && adjustmentRevision == revision
             && age >= 0 && age <= 15 && !Task.isCancelled
     }
 
-    private func processCameraPhoto(_ ticket: FollowPhotoTicket, using client: CCAPIClient, epoch: UUID) async {
+    private func processCameraPhoto(_ ticket: FollowPhotoTicket, using client: any CameraPhotoSource, epoch: UUID) async {
         guard current(ticket, epoch: epoch), photoWorkflow.begin(.cameraPhoto) else { return }
         stopLiveView()
         let adjustmentVersion = adjustmentRevision
@@ -522,7 +636,7 @@ final class AppModel {
             guard shown, current(ticket, epoch: epoch), !Task.isCancelled else { return }
             adjustmentLog = [source]
             guard mayAdjust(ticket, epoch: epoch, revision: adjustmentVersion), let stats else {
-                adjustmentLog.append(autoAdjustEnabled
+                adjustmentLog.append(automaticAdjustmentActive
                     ? "本张只分析与预览：存在更新照片、连拍积压、过期或缺少有效测量，未写相机设置。"
                     : "自动调参已暂停，本张只分析与预览。")
                 followStatus = "已读取新照片，未调整下一张设置。"
@@ -539,7 +653,7 @@ final class AppModel {
         }
     }
 
-    private func adjustNextShot(_ ticket: FollowPhotoTicket, using client: CCAPIClient, epoch: UUID,
+    private func adjustNextShot(_ ticket: FollowPhotoTicket, using client: any CameraPhotoSource, epoch: UUID,
                                 revision: UInt64, baseline: CameraSettings, metadata: CameraPhotoMetadata,
                                 suggestion: ExposureSuggestion) async {
         let tuningConnectionID = connectionID
@@ -585,7 +699,7 @@ final class AppModel {
                    tuningConnectionID == connectionID {
                     // Leaving shooting mode cannot turn an uncertain, already-sent
                     // write into a confirmed failure. Pause even after epoch change.
-                    autoAdjustEnabled = false
+                    if activeLink == .usb { usbWantsAdjustment = false } else { autoAdjustEnabled = false }
                     automaticEnabledAt = nil
                     adjustmentRevision &+= 1
                     adjustmentLog.append(message(from: error))
@@ -647,7 +761,7 @@ final class AppModel {
     }
 
     private func startLiveViewIfPossible() {
-        guard foregroundActive, tab == .shoot, isConnected, shootVisible, !isProcessingPhoto, liveViewTask == nil else { return }
+        guard foregroundActive, tab == .shoot, activeLink == .wifi, shootVisible, !isProcessingPhoto, liveViewTask == nil else { return }
         liveGeneration += 1
         let generation = liveGeneration
         let liveConnectionID = connectionID
@@ -737,6 +851,7 @@ final class AppModel {
     }
 
     private func message(from error: Error) -> String {
+        if let usbError = error as? USBLinkError { return usbError.localizedDescription }
         if let ccapi = error as? CCAPIError {
             return ccapi.userMessage
         }

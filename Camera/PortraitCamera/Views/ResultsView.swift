@@ -3,6 +3,9 @@ import UIKit
 
 struct ResultsView: View {
     @Environment(AppModel.self) private var model
+    @State private var choosingUSBPhoto = false
+    @State private var usbPhotos: [USBPhotoChoice] = []
+    @State private var usbListMessage: String?
 
     var body: some View {
         @Bindable var form = model
@@ -109,13 +112,48 @@ struct ResultsView: View {
                 }
             }
             .navigationTitle("浏览模式")
+            .sheet(isPresented: $choosingUSBPhoto) {
+                NavigationStack {
+                    List(usbPhotos) { photo in
+                        Button(photo.name) {
+                            choosingUSBPhoto = false
+                            Task { await model.importUSBPhoto(photo) }
+                        }
+                    }
+                    .overlay {
+                        if usbPhotos.isEmpty { Text(usbListMessage ?? "相机目录中没有 JPEG。") }
+                    }
+                    .navigationTitle("USB 相机中的 JPEG")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { choosingUSBPhoto = false } }
+                        ToolbarItem(placement: .confirmationAction) { Button("刷新") { loadUSBPhotos() } }
+                    }
+                }
+            }
         }
     }
 
     private var browseModeNotice: some View {
-        Label("浏览模式：看图、导入和调色。已停止跟拍和自动调参；返回拍摄模式后只处理此后新照片。", systemImage: "photo.on.rectangle")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .accessibilityIdentifier("camera.browseMode")
+        VStack(alignment: .leading, spacing: 8) {
+            Label("浏览模式：看图、导入和调色。已停止跟拍和自动调参；返回拍摄模式后只处理此后新照片。", systemImage: "photo.on.rectangle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("camera.browseMode")
+            if model.activeLink == .usb {
+                Button("从 USB 相机选择照片") { loadUSBPhotos(); choosingUSBPhoto = true }
+                    .buttonStyle(.bordered)
+                    .disabled(model.isProcessingPhoto)
+            }
+        }
+    }
+
+    private func loadUSBPhotos() {
+        do {
+            usbPhotos = try model.usbPhotoChoices()
+            usbListMessage = nil
+        } catch {
+            usbPhotos = []
+            usbListMessage = error.localizedDescription
+        }
     }
 }
