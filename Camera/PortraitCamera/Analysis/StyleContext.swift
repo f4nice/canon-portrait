@@ -102,7 +102,7 @@ enum StyleContext {
         (.indoor, "室内"), (.indoor, "屋内"), (.indoor, "房间里"),
         (.lowLight, "弱光"), (.lowLight, "低光"), (.lowLight, "光线不足"),
         (.lowLight, "光线很暗"), (.lowLight, "光线暗"), (.lowLight, "夜景"),
-        (.darkMood, "保留暗调"), (.darkMood, "保持暗调"),
+        (.darkMood, "保留暗调"), (.darkMood, "保持暗调"), (.darkMood, "暗调"),
         (.darkMood, "保留低调氛围"), (.darkMood, "保持低调氛围"),
         (.darkMood, "不要提亮"), (.darkMood, "不想提亮"),
         (.darkMood, "不自动提亮"), (.darkMood, "不提亮"), (.darkMood, "别提亮"),
@@ -211,7 +211,7 @@ enum StyleContext {
         }
         if situation.count > 600 { limits.append("只应用前 600 字说明，超出部分未解析。") }
         guard let stats, let mean = metric(stats.mean) else {
-            return PhotoStyleAnalysis(target: goal, observations: ["还没有可分析的原片测量。"], candidates: [], goalDifferences: ["导入或拍摄原片后，再比较与“\(goal.title)”目标的差距。"], postProcessingAdvice: editing, nextShotAdvice: nextShot, limitations: limits, situation: parsed)
+            return PhotoStyleAnalysis(target: goal, observations: [], candidates: [], goalDifferences: ["导入或拍摄原片后，再比较与“\(goal.title)”目标的差距。"], postProcessingAdvice: editing, nextShotAdvice: nextShot, limitations: limits, situation: parsed)
         }
 
         let saturation = metric(stats.meanSaturation)

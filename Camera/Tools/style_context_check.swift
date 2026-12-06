@@ -34,6 +34,8 @@ private func run() {
     expect(!brief.recognized.isEmpty)
     expect(StyleContext.parseSituation("不要提亮").preserveDarkMood)
     expect(StyleContext.parseSituation("不想提亮").preserveDarkMood)
+    expect(StyleContext.parseSituation("我想要暗调，低饱和").preserveDarkMood)
+    expect(!StyleContext.parseSituation("不要暗调").preserveDarkMood)
     expect(!StyleContext.parseSituation("不要不提亮").preserveDarkMood)
 
     let denied = StyleContext.parseSituation("不是逆光，不在室内，没有弱光。不要保留暗调，不要低饱和，不想保留色调")
@@ -61,6 +63,7 @@ private func run() {
     expect(!neutral.observations.contains(where: { $0.contains("概率") || $0.contains("%") }))
     let missing = StyleContext.analyze(stats: nil, goal: .warm, situation: "室内")
     expect(missing.candidates.isEmpty && missing.target == .warm)
+    expect(missing.observations.isEmpty)
     expect(missing.situation.isIndoor)
     let oldSample = StyleContext.analyze(stats: sample(saturation: nil, contrast: nil), goal: .automatic, situation: "")
     expect(oldSample.limitations.contains(where: { $0.contains("饱和度测量") }))
