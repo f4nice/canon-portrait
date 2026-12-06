@@ -120,6 +120,29 @@ struct StyleServiceClient: Sendable {
         return response
     }
 
+    func export(photo: Data, conditioningJPEG: Data, engine: String, preset: StylePreset, instruction: String) async throws -> Data {
+        struct Plan: Encodable {
+            let engine: String
+            let preset: String
+            let instruction: String
+            let strength: Double
+            let preview: String
+        }
+        guard photo.count <= 128 * 1024 * 1024 else { throw StyleServiceError.tooLarge }
+        let plan = Plan(engine: engine, preset: preset.rawValue, instruction: String(instruction.prefix(600)),
+                        strength: 0.7, preview: conditioningJPEG.base64EncodedString())
+        let header = try JSONEncoder().encode(plan)
+        guard header.count <= 8 * 1024 * 1024 else { throw StyleServiceError.tooLarge }
+        var length = UInt32(header.count).bigEndian
+        var wire = withUnsafeBytes(of: &length) { Data($0) }
+        wire.reserveCapacity(4 + header.count + photo.count)
+        wire.append(header)
+        wire.append(photo)
+        let connection = try PairedStyleConnection(endpoint: root, peerCertificate: profile.certificate, forExport: true)
+        return try await connection.request(url: root.appendingPathComponent("v1/export"), token: profile.token,
+                                            body: wire, contentType: "application/octet-stream", accept: "image/jpeg")
+    }
+
     private func send(path: String, body: Data?) async throws -> Data {
         let connection = try PairedStyleConnection(endpoint: root, peerCertificate: profile.certificate)
         return try await connection.request(url: root.appendingPathComponent(path), token: profile.token, body: body)

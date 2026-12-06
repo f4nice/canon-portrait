@@ -52,7 +52,7 @@ struct ImportPhotoButton: View {
     @State private var item: PhotosPickerItem?
 
     var body: some View {
-        PhotosPicker(selection: $item, matching: .images) {
+        PhotosPicker(selection: $item, matching: .images, preferredItemEncoding: .current) {
             Label("从相册导入", systemImage: "photo")
         }
         .buttonStyle(StudioSecondaryButtonStyle())

@@ -7,6 +7,7 @@ final class BrowsePhotoStyles {
     /// A changed photo, applied goal, or explicit retry gets a distinct revision.
     private(set) var revision: UUID?
     private(set) var images: [String: UIImage] = [:]
+    private(set) var conditioningJPEG: Data?
     private(set) var rankedStyle: String?
     private(set) var status: String?
     private(set) var canRetry = false
@@ -18,6 +19,7 @@ final class BrowsePhotoStyles {
         finishedRevision = nil
         activeRun = nil
         images = [:]
+        conditioningJPEG = nil
         rankedStyle = nil
         status = nil
         canRetry = false
@@ -38,6 +40,7 @@ final class BrowsePhotoStyles {
                                                      englishPrompt: "", strength: 0.7)
             guard revision == id, activeRun == run, !Task.isCancelled else { return }
             images = try response.decodedPreviews()
+            conditioningJPEG = images.isEmpty ? nil : input
             rankedStyle = response.results.first { $0.engine == "siglip" && $0.status == "ready" }?.rankings.first?.label
             var missing: [String] = []
             if rankedStyle == nil { missing.append("SigLIP 风格判断") }

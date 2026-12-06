@@ -14,11 +14,12 @@ final class PairedStyleConnection: @unchecked Sendable {
     private var header = Data()
     private var payload = Data()
     private var bodyLength: Int?
-    private static let maxBody = 20 * 1024 * 1024
+    private let maxBody: Int
     private static let maxHeader = 32 * 1024
     private static let headerEnd = Data([13, 10, 13, 10])
 
-    init(endpoint: URL, peerCertificate: Data) throws {
+    init(endpoint: URL, peerCertificate: Data, forExport: Bool = false) throws {
+        maxBody = (forExport ? 128 : 20) * 1024 * 1024
         guard endpoint.scheme == "https", let host = endpoint.host,
               let number = UInt16(exactly: endpoint.port ?? 443), number > 0,
               let port = NWEndpoint.Port(rawValue: number),
@@ -54,7 +55,7 @@ final class PairedStyleConnection: @unchecked Sendable {
         connection = NWConnection(host: .init(host), port: port, using: NWParameters(tls: tls, tcp: .init()))
     }
 
-    func request(url: URL, token: String, body: Data?) async throws -> Data {
+    func request(url: URL, token: String, body: Data?, contentType: String = "application/json", accept: String = "application/json") async throws -> Data {
         let method = body == nil ? "GET" : "POST"
         let message = CFHTTPMessageCreateRequest(nil, method as CFString, url as CFURL, kCFHTTPVersion1_1).takeRetainedValue()
         guard let host = url.host else { throw StyleServiceError.invalidAddress }
@@ -64,12 +65,11 @@ final class PairedStyleConnection: @unchecked Sendable {
         }
         field("Host", authority)
         field("Connection", "close")
-        field("Accept", "application/json")
+        field("Accept", accept)
         field("Authorization", "Bearer " + token)
         if let body {
-            field("Content-Type", "application/json")
+            field("Content-Type", contentType)
             field("Content-Length", String(body.count))
-            CFHTTPMessageSetBody(message, body as CFData)
         }
         guard let raw = CFHTTPMessageCopySerializedMessage(message)?.takeRetainedValue() else {
             throw StyleServiceError.invalidResponse
@@ -82,12 +82,17 @@ final class PairedStyleConnection: @unchecked Sendable {
                     self.waiter = continuation
                     let timeout = DispatchWorkItem { [weak self] in self?.finish(.failure(URLError(.timedOut))) }
                     self.timeout = timeout
-                    self.queue.asyncAfter(deadline: .now() + (body == nil ? 15 : 240), execute: timeout)
+                    self.queue.asyncAfter(deadline: .now() + (body == nil ? 15 : (accept == "image/jpeg" ? 600 : 240)), execute: timeout)
                     self.connection.stateUpdateHandler = { state in
                         switch state {
                         case .ready:
                             self.connection.send(content: wire, completion: .contentProcessed { error in
-                                if let error { self.finish(.failure(error)) } else { self.receive() }
+                                if let error { self.finish(.failure(error)); return }
+                                if let body {
+                                    self.connection.send(content: body, completion: .contentProcessed { error in
+                                        if let error { self.finish(.failure(error)) } else { self.receive() }
+                                    })
+                                } else { self.receive() }
                             })
                         case .failed(let error), .waiting(let error): self.finish(.failure(error))
                         case .cancelled: self.finish(.failure(CancellationError()))
@@ -146,7 +151,7 @@ final class PairedStyleConnection: @unchecked Sendable {
             guard CFHTTPMessageCopyHeaderFieldValue(message, "Transfer-Encoding" as CFString) == nil,
                   let raw = CFHTTPMessageCopyHeaderFieldValue(message, "Content-Length" as CFString)?.takeRetainedValue(),
                   let length = Int(raw as String), length >= 0 else { throw StyleServiceError.invalidResponse }
-            guard length <= Self.maxBody else { throw StyleServiceError.tooLarge }
+            guard length <= maxBody else { throw StyleServiceError.tooLarge }
             bodyLength = length
             payload.reserveCapacity(length)
             payload.append(contentsOf: header[separator.upperBound...])

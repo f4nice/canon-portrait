@@ -213,7 +213,7 @@ class CLIPtoneEngine:
         return self._bundle
 
     def render(self, image: Any, *, prompt: str, preset: str, reference: Any = None,
-               strength: float = 0.7) -> dict[str, Any]:
+               strength: float = 0.7, full_image: Any = None) -> dict[str, Any]:
         from PIL import Image, ImageCms, ImageOps
         import numpy as np
 
@@ -260,13 +260,24 @@ class CLIPtoneEngine:
                 # Keep the released model's text intensity at 1.0. Public strength
                 # controls a conservative image-space blend with the true original.
                 deltas = adaptor(direction, 1.0)
-                edited, _, _ = network(tensor, weights_deltas=deltas)
-                if not bool(torch.isfinite(edited).all()):
-                    raise RuntimeError("CLIPtone model output is non-finite")
-                blended = tensor.mul(1 - float(strength)).add(edited * float(strength)).clamp(0, 1)
-                output = (blended[0].permute(1, 2, 0).cpu().numpy() * 255.0).round().astype(np.uint8)
+                if full_image is None:
+                    edited, _, _ = network(tensor, weights_deltas=deltas)
+                    result = self._blend_image(tensor, edited, strength)
+                else:
+                    # Infer the nonuniform LUT from the exact original preview used in browse.
+                    # Reusing it for every strip preserves the look and prevents tile seams.
+                    codes = network.backbone(tensor)
+                    _, table = network.lut_generator(codes, deltas[0])
+                    vertices = network.adaint(codes, deltas[1]) if network.en_adaint else network.uniform_vertices.unsqueeze(0).to(device)
+                    result = Image.new("RGB", full_image.size)
+                    rows = max(1, 524288 // full_image.width)
+                    for y in range(0, full_image.height, rows):
+                        box = (0, y, full_image.width, min(y + rows, full_image.height))
+                        rgb = np.array(full_image.crop(box), dtype=np.float32) / 255
+                        tile = torch.from_numpy(rgb).permute(2, 0, 1).unsqueeze(0).contiguous().to(device)
+                        edited = adaptive_lut_transform(tile, table, vertices).clamp(0, 1)
+                        result.paste(self._blend_image(tile, edited, strength), (0, y))
 
-        result = Image.fromarray(output, mode="RGB")
         result.info["icc_profile"] = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
         notes = ["使用 CLIPtone 真实 RN50 文本适配器与 AiLUT 权重；未使用预设滤镜替代模型。",
                  "强度表示与原图的像素混合比例；模型内部文本强度固定为 1。CLIPtone 内部强度 0 仍含基础增强，不等于原图。"]
@@ -285,3 +296,14 @@ class CLIPtoneEngine:
                              "output_color_profile": "srgb", "output_size": list(result.size),
                              "weight_sha256": {name: self._manifest["weights"][name]["sha256"] for name in _FILES},
                              "license_review": "private_prototype; text-adaptor authorization not established"}}
+
+    @staticmethod
+    def _blend_image(tensor, edited, strength):
+        import torch
+        import numpy as np
+        from PIL import Image
+        if not bool(torch.isfinite(edited).all()):
+            raise RuntimeError("CLIPtone model output is non-finite")
+        blended = tensor.mul(1 - float(strength)).add(edited * float(strength)).clamp(0, 1)
+        pixels = (blended[0].permute(1, 2, 0).cpu().numpy() * 255).round().astype(np.uint8)
+        return Image.fromarray(pixels)

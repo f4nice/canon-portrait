@@ -322,6 +322,43 @@ class ServerBoundaryTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("STYLE_SERVER_REAL_TEST") == "1", "Opt-in three-engine local integration")
 class RealServerIntegrationTests(unittest.TestCase):
+    def test_full_pixel_export_uses_preview_look_and_keeps_detail_across_strips(self):
+        import numpy as np
+        import torch
+        torch.set_num_threads(4)
+        h, w = 416, 2049
+        y, x = np.indices((h, w))
+        src = np.stack((32 + 175 * x / w, 60 + 135 * y / h, 110 + 20 * y / h), axis=-1).astype("uint8")
+        src[80:160, 650:950, 2] += (42 * ((x + y)[80:160, 650:950] % 2)).astype("uint8")
+        image = Image.fromarray(src)
+        original = image_bytes(image, format="JPEG", quality=98, subsampling=0)
+        full = Image.open(io.BytesIO(original)).convert("RGB")
+        preview = full.resize((321, 65), Image.Resampling.LANCZOS)
+        proxy_bytes = image_bytes(preview, format="JPEG", quality=90)
+        engines = server.build_engines()
+        with TestClient(server.create_app(engines=engines, token=TOKEN)) as client:
+            for name in ("irodori", "cliptone"):
+                plan = json.dumps({"engine": name, "instruction": "胶片", "preset": "warm", "strength": 0.7,
+                                   "preview": encoded(proxy_bytes)}).encode()
+                wire = len(plan).to_bytes(4, "big") + plan + original
+                reply = client.post("/v1/export", headers={**AUTH, "Content-Type":"application/octet-stream"}, content=wire)
+                self.assertEqual(reply.status_code, 200, reply.content[:300])
+                exported = Image.open(io.BytesIO(reply.content))
+                self.assertEqual(exported.size, (w, h))
+                pixels = np.array(exported, dtype=float)
+                self.assertGreater(np.abs(np.diff(pixels[85:155, 655:945, 2], axis=1)).mean(), 10)
+                prompt = "胶片" if name == "irodori" else server.target_prompt("warm", "")[0]
+                thumbnail = engines[name].render(Image.open(io.BytesIO(proxy_bytes)).convert("RGB"),
+                                                  preset="warm", prompt=prompt, strength=0.7)["image"]
+                error = np.abs(np.array(exported.resize(thumbnail.size, Image.Resampling.LANCZOS), dtype=float)
+                               - np.array(thumbnail, dtype=float)).mean()
+                self.assertLess(error, 3.0, name)
+                if name == "irodori":
+                    expected = engines[name].render(full, preset="warm", prompt=prompt, strength=0.7)["image"]
+                    self.assertLess(np.abs(pixels - np.array(expected)).mean(), 2)
+            invalid = client.post("/v1/export", headers={**AUTH, "Content-Type":"application/octet-stream"}, content=b"bad")
+            self.assertEqual(invalid.status_code, 422)
+
     def test_all_three_real_adapters_use_synthetic_images_and_local_artifacts(self):
         import torch
         import numpy as np

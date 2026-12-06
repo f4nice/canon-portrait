@@ -188,7 +188,7 @@ class IrodoriEngine:
         return params, {"before_rmse": before, "fitted_rmse": after, "accepted": True}
 
     def render(self, image: Image.Image, *, prompt: str, preset: str,
-               reference: Image.Image | None = None, strength: float = 0.7) -> dict:
+               reference: Image.Image | None = None, strength: float = 0.7, full_image: Image.Image | None = None) -> dict:
         if not self._load():
             raise RuntimeError(self._reason)
         if preset not in PRESETS:
@@ -216,13 +216,15 @@ class IrodoriEngine:
             params.update(prompt_params)
             bounded = {key: max(LIMITS[key][0], min(LIMITS[key][1], float(value))) * strength
                        for key, value in params.items() if key in LIMITS}
-            x = self._tensor(image)
-            rendered = self._pipeline.render(x, bounded, output="srgb")
-            if tuple(rendered.shape) != tuple(x.shape) or not bool(self._torch.isfinite(rendered).all()):
-                raise RuntimeError("Irodori returned invalid dimensions or nonfinite pixels.")
-            pixels = (rendered.clamp(0, 1).permute(1, 2, 0).cpu().numpy() * 255).round().astype("uint8")
             from PIL import Image
-            result = Image.fromarray(pixels, mode="RGB")
+            if full_image is None:
+                result = self._render_strip(image, bounded, 0, image.size)
+            else:
+                result = Image.new("RGB", full_image.size)
+                rows = max(1, 524288 // full_image.width)
+                for y in range(0, full_image.height, rows):
+                    strip = full_image.crop((0, y, full_image.width, min(y + rows, full_image.height)))
+                    result.paste(self._render_strip(strip, bounded, y, full_image.size), (0, y))
             if reference is not None:
                 proxy = result.copy()
                 proxy.thumbnail((96, 96), Image.Resampling.LANCZOS)
@@ -247,3 +249,30 @@ class IrodoriEngine:
                              "recognized_intents": recognized, "unrecognized_clauses": unknown,
                              "reference_match": match, "geometry_changed": False,
                              "width": result.width, "height": result.height}}
+
+    def _render_strip(self, strip, params, top, frame_size):
+        from PIL import Image
+        torch, pl = self._torch, self._pipeline
+        x = self._tensor(strip)
+        if not params.get("vig_amount") or strip.size == frame_size:
+            rendered = pl.render(x, params, output="srgb")
+        else:
+            # The adapter permits only global colour controls and vignette. Apply the
+            # pinned pipeline's stages with vignette coordinates in the whole frame.
+            c = pl._mat(pl.SRGB_TO_W, pl.srgb_decode(x.unsqueeze(0).clamp(0, 1)))
+            c = c * pl.wb_gains(pl._get(params, "temp", 1), pl._get(params, "tint", 1)).to(c).view(1, 3, 1, 1)
+            c = c * (2 ** pl._get(params, "exposure", 1).to(c)).view(1, 1, 1, 1)
+            c = pl.apply_colour(pl.apply_tone(c, params), params)
+            width, height = frame_size
+            xx = ((torch.arange(width) + 0.5) / width * 2 - 1).square()
+            yy = ((torch.arange(top, top + strip.height) + 0.5) / height * 2 - 1).square()
+            radius = ((xx[None, :] + yy[:, None]) * 0.5).sqrt()
+            mid = (pl._get(params, "vig_midpoint", 1) / 100).clamp(0.01, 1)
+            feather = (pl._get(params, "vig_feather", 1) / 100).clamp(0.01, 1)
+            low, high = mid * (1 - feather), mid + (1 - mid) * feather
+            t = ((radius - low) / (high - low)).clamp(0, 1)
+            c = c * 2 ** (params["vig_amount"] / 100 * pl.VIG_STOPS * t.square() * (3 - 2 * t))
+            rendered = pl.srgb_encode(pl.gamut_clip(pl._mat(pl.W_TO_SRGB, c)))[0]
+        if tuple(rendered.shape) != tuple(x.shape) or not bool(torch.isfinite(rendered).all()):
+            raise RuntimeError("Irodori returned invalid dimensions or nonfinite pixels.")
+        return Image.fromarray((rendered.clamp(0, 1).permute(1, 2, 0).cpu().numpy() * 255).round().astype("uint8"))

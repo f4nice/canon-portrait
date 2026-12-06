@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -27,7 +27,11 @@ from .prompts import CANDIDATES, PROMPT_REVISION, target_prompt
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_BODY_BYTES = 24 * 1024 * 1024
-Image.MAX_IMAGE_PIXELS = 24_000_000
+MAX_PREVIEW_PIXELS = 24_000_000
+MAX_EXPORT_BYTES = 128 * 1024 * 1024
+MAX_EXPORT_HEADER = 8 * 1024 * 1024
+MAX_EXPORT_PIXELS = 128_000_000
+Image.MAX_IMAGE_PIXELS = MAX_EXPORT_PIXELS
 ENGINE_IDS = ("irodori", "cliptone", "siglip")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -53,6 +57,15 @@ class ProcessInput(BaseModel):
         return value
 
 
+class ExportPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    engine: Literal["cliptone", "irodori"]
+    preset: Literal["optimized", "natural", "warm", "clean", "moody"]
+    instruction: str = Field(max_length=600)
+    preview: str = Field(min_length=4, max_length=MAX_EXPORT_HEADER)
+    strength: float = Field(ge=0, le=1, allow_inf_nan=False)
+
+
 def decode_image(encoded: str) -> tuple[Image.Image, str]:
     try:
         data = base64.b64decode(encoded, validate=True)
@@ -60,7 +73,7 @@ def decode_image(encoded: str) -> tuple[Image.Image, str]:
             raise ValueError("图片需小于 8 MiB。")
         digest = hashlib.sha256(data).hexdigest()
         with Image.open(io.BytesIO(data)) as opened:
-            if opened.width * opened.height > Image.MAX_IMAGE_PIXELS:
+            if opened.width * opened.height > min(MAX_PREVIEW_PIXELS, Image.MAX_IMAGE_PIXELS):
                 raise ValueError("图片像素过大，请先发送缩小预览。")
             opened.load()
             image = ImageOps.exif_transpose(opened)
@@ -114,6 +127,7 @@ def create_app(engines: dict | None = None, token: str | None = None) -> FastAPI
         bearer_tokens.append(phone_token)
     registry = engines if engines is not None else build_engines()
     inference_lock = threading.Lock()
+    export_upload = threading.Lock()
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError):
@@ -130,7 +144,9 @@ def create_app(engines: dict | None = None, token: str | None = None) -> FastAPI
             length = int(request.headers.get("content-length", "0"))
         except ValueError:
             return JSONResponse({"detail": "Invalid Content-Length"}, status_code=400)
-        if length < 0 or length > MAX_BODY_BYTES:
+        is_export = request.url.path == "/v1/export" and request.method == "POST"
+        limit = MAX_EXPORT_BYTES + MAX_EXPORT_HEADER + 4 if is_export else MAX_BODY_BYTES
+        if length < 0 or length > limit:
             return JSONResponse({"detail": "Request too large"}, status_code=413)
         if bearer_tokens:
             supplied = request.headers.get("authorization", "")
@@ -138,16 +154,22 @@ def create_app(engines: dict | None = None, token: str | None = None) -> FastAPI
                 return JSONResponse({"detail": "需要有效的服务访问令牌。"}, status_code=401)
         elif request.client and request.client.host not in {"127.0.0.1", "::1", "testclient"}:
             return JSONResponse({"detail": "非本机访问需要配置服务令牌。"}, status_code=403)
-        # Streaming/chunked clients cannot evade the body limit.
-        consumed = 0
-        chunks = []
-        async for chunk in request.stream():
-            consumed += len(chunk)
-            if consumed > MAX_BODY_BYTES:
-                return JSONResponse({"detail": "Request too large"}, status_code=413)
-            chunks.append(chunk)
-        request._body = b"".join(chunks)
-        return await call_next(request)
+        if is_export and not export_upload.acquire(blocking=False):
+            return JSONResponse({"detail": "已有全尺寸导出正在进行。"}, status_code=429)
+        try:
+            # Streaming/chunked clients cannot evade the body limit.
+            consumed = 0
+            chunks = []
+            async for chunk in request.stream():
+                consumed += len(chunk)
+                if consumed > limit:
+                    return JSONResponse({"detail": "Request too large"}, status_code=413)
+                chunks.append(chunk)
+            request._body = b"".join(chunks)
+            return await call_next(request)
+        finally:
+            if is_export:
+                export_upload.release()
 
     @app.get("/health")
     def health():
@@ -217,6 +239,44 @@ def create_app(engines: dict | None = None, token: str | None = None) -> FastAPI
             inference_lock.release()
         return {"request_id": body.request_id, "image_sha256": digest, "prompt_set_revision": PROMPT_REVISION, "results": results,
                 "notes": ["结果为预览，不改变原片或相机设置。", "SigLIP 只对固定候选英文描述排序，分数不是摄影风格准确率。"]}
+
+    @app.post("/v1/export")
+    def export(body: bytes = Body(media_type="application/octet-stream")):
+        # Four big-endian bytes delimit the JSON look/conditioning preview; the
+        # rest is a single full-size, upright, sRGB JPEG generated by the phone.
+        n = int.from_bytes(body[:4], "big")
+        if not 1 <= n <= MAX_EXPORT_HEADER or not 0 < len(body) - 4 - n <= MAX_EXPORT_BYTES:
+            raise HTTPException(422, "无效的导出输入。")
+        if not inference_lock.acquire(blocking=False):
+            raise HTTPException(429, "服务器忙，请重试导出。")
+        try:
+            try:
+                plan = ExportPlan.model_validate_json(body[4:4+n])
+                proxy, _ = decode_image(plan.preview)
+                english, _ = target_prompt(plan.preset, "")
+                with Image.open(io.BytesIO(body[4+n:])) as opened:
+                    if opened.format != "JPEG" or opened.width * opened.height > MAX_EXPORT_PIXELS:
+                        raise ValueError("invalid source")
+                    if opened.getexif().get(274, 1) != 1 or opened.mode != "RGB":
+                        raise ValueError("expected upright sRGB JPEG")
+                    opened.load()
+                    size = opened.size
+                    result = registry[plan.engine].render(proxy,
+                        prompt=english if plan.engine == "cliptone" else plan.instruction,
+                        preset=plan.preset, strength=plan.strength, full_image=opened)["image"]
+                if result.size != size:
+                    raise RuntimeError("export dimension mismatch")
+                out = io.BytesIO()
+                result.save(out, format="JPEG", quality=96, subsampling=0)
+                return Response(out.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+            except (ValueError, OSError, Image.DecompressionBombError) as exc:
+                raise HTTPException(422, "无法读取全尺寸照片或导出设置。") from exc
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(503, "所选风格暂时无法全尺寸导出。") from exc
+        finally:
+            inference_lock.release()
 
     return app
 

@@ -1,0 +1,94 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+enum BrowseExportError: LocalizedError {
+    case noSelection, invalidImage, wrongDimensions, permission
+
+    var errorDescription: String? {
+        switch self {
+        case .noSelection: return "所选效果尚未就绪，请稍后再试。"
+        case .invalidImage: return "无法读取照片尺寸或生成完整的成片。"
+        case .wrongDimensions: return "导出尺寸与原图不符，请重试。"
+        case .permission: return "请在系统设置中允许「人像」添加照片，再点保存。"
+        }
+    }
+}
+
+struct ExportedPhoto: Identifiable {
+    let url: URL
+    let width: Int
+    let height: Int
+    var id: URL { url }
+    func remove() { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+}
+
+struct BrowsePhotoExport: Sendable {
+    enum Look: Sendable {
+        case original
+        case local(StylePreset, LuminanceStats?)
+        case server(id: String, preset: StylePreset, proxy: Data, client: StyleServiceClient)
+    }
+
+    let original: Data
+    let situation: String
+    let look: Look
+
+    private struct ImageInfo {
+        let width: Int
+        let height: Int
+        let type: UTType
+
+        init(_ source: CGImageSource?) throws {
+            guard let source, let identifier = CGImageSourceGetType(source),
+                  let type = UTType(identifier as String),
+                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let w = props[kCGImagePropertyPixelWidth] as? Int, w > 0,
+                  let h = props[kCGImagePropertyPixelHeight] as? Int, h > 0 else { throw BrowseExportError.invalidImage }
+            let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
+            (width, height) = (5...8).contains(orientation) ? (h, w) : (w, h)
+            self.type = type
+        }
+    }
+
+    func prepare() async throws -> ExportedPhoto {
+        try Task.checkCancellation()
+        let input = try ImageInfo(CGImageSourceCreateWithData(original as CFData, nil))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("YiPhoto-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        do {
+            let url: URL
+            switch look {
+            case .original:
+                guard let ext = input.type.preferredFilenameExtension else { throw BrowseExportError.invalidImage }
+                url = dir.appendingPathComponent("原图").appendingPathExtension(ext)
+                try original.write(to: url)
+            case .local(let preset, let stats):
+                url = dir.appendingPathComponent(preset.title).appendingPathExtension("jpg")
+                try StyleRenderer.writeFullSize(original, preset: preset, stats: stats, situation: situation, to: url)
+            case .server(let id, let preset, let proxy, let client):
+                let source = dir.appendingPathComponent("source.jpg")
+                defer { try? FileManager.default.removeItem(at: source) }
+                try StyleRenderer.writeFullSize(original, preset: nil, stats: nil, situation: "", to: source)
+                try Task.checkCancellation()
+                let bytes = try Data(contentsOf: source, options: .mappedIfSafe)
+                let output = try await client.export(photo: bytes, conditioningJPEG: proxy, engine: id,
+                                                     preset: preset, instruction: situation)
+                url = dir.appendingPathComponent(id == "cliptone" ? "CLIPtone.jpg" : "Irodori.jpg")
+                try output.write(to: url)
+            }
+            try Task.checkCancellation()
+            let out = try ImageInfo(CGImageSourceCreateWithURL(url as CFURL, nil))
+            guard out.width == input.width, out.height == input.height else { throw BrowseExportError.wrongDimensions }
+            switch look {
+            case .original: break
+            case .local, .server:
+                guard out.type == .jpeg else { throw BrowseExportError.invalidImage }
+            }
+            return ExportedPhoto(url: url, width: out.width, height: out.height)
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
+    }
+}

@@ -439,6 +439,23 @@ final class AppModel {
         return displayedResult
     }
 
+    func browseExport() throws -> BrowsePhotoExport {
+        guard let originalData, !isProcessingPhoto, !isApplyingContext else { throw BrowseExportError.noSelection }
+        let look: BrowsePhotoExport.Look
+        if showingOriginal {
+            look = .original
+        } else if let id = selectedBrowseEngine {
+            guard browseStyles.images[id] != nil, let proxy = browseStyles.conditioningJPEG else {
+                throw BrowseExportError.noSelection
+            }
+            look = .server(id: id, preset: styleGoal.preset, proxy: proxy, client: try studio.serviceClient())
+        } else {
+            guard styledImages[selectedPreset] != nil else { throw BrowseExportError.noSelection }
+            look = .local(selectedPreset, resultStats)
+        }
+        return BrowsePhotoExport(original: originalData, situation: appliedSituation, look: look)
+    }
+
     func applyStyleContext() async {
         guard !isProcessingPhoto else { return }
         let newGoal = goalDraft

@@ -56,6 +56,7 @@ struct ResultsView: View {
                             .padding(.horizontal, -8)
 
                             BrowseStylePicker()
+                            BrowseExportActions()
 
                             if let source = model.latestPhotoSource { Text(source).font(.footnote).foregroundStyle(.secondary) }
                             if let message = model.resultMessage { StatusText(text: message) }
@@ -66,7 +67,7 @@ struct ResultsView: View {
 
                             AdviceCard(suggestion: model.resultSuggestion, bins: model.resultBins, title: "原片曝光参考（用于下一张）")
 
-                            Text("服务器处理最长边 1280 像素的预览。本地预设最长边 2000 像素，原片保留原尺寸。")
+                            Text("保存或分享会从原图按原分辨率生成所选效果。")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }

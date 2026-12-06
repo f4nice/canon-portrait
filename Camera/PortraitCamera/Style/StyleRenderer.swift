@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreImage
 import Foundation
+import ImageIO
 
 enum StylePreset: String, CaseIterable, Identifiable, Sendable {
     case optimized
@@ -55,6 +56,20 @@ enum StyleRenderer {
             }
         }
         return rendered
+    }
+
+    /// Render exactly one look at the oriented source extent. Keeping this separate
+    /// from renderAll avoids materializing five full-resolution images on the phone.
+    static func writeFullSize(_ data: Data, preset: StylePreset?, stats: LuminanceStats?,
+                              situation: String, to url: URL) throws {
+        guard let source = CIImage(data: data, options: [.applyOrientationProperty: true]),
+              !source.extent.isInfinite, !source.extent.isEmpty,
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw CocoaError(.fileReadCorruptFile) }
+        let graded = preset.map { apply(grade(for: $0, stats: stats, situation: situation), to: source) } ?? source
+        let context = CIContext(options: [.cacheIntermediates: false])
+        let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+        try context.writeJPEGRepresentation(of: graded.cropped(to: source.extent).settingProperties([:]),
+                                            to: url, colorSpace: space, options: [quality: 0.97])
     }
 
     private struct Grade {
