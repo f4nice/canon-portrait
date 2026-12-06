@@ -6,15 +6,6 @@
 	<string>用于识别 USB 佳能相机，接收拍摄的新照片，并在你允许后控制机身。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- Paired development server. The style client requires HTTPS and verifies the exact leaf and SSL policy. -->
-		<key>NSExceptionDomains</key>
-		<dict>
-			<key>192.168.1.128</key>
-			<dict>
-				<key>NSExceptionAllowsInsecureHTTPLoads</key>
-				<true/>
-			</dict>
-		</dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>

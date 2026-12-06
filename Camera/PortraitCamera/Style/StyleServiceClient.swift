@@ -1,5 +1,4 @@
 import CryptoKit
-import Security
 import Foundation
 
 struct StyleEngineInfo: Decodable, Identifiable, Sendable {
@@ -72,72 +71,6 @@ enum StyleServiceError: LocalizedError {
     }
 }
 
-private final class StyleTransportDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    let host: String
-    let port: Int
-    let certificate: Data
-    private let lock = NSLock()
-    private var trustStage = "before-challenge"
-
-    private func setStage(_ stage: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        trustStage = stage
-    }
-
-    func diagnostic(for error: Error) -> NSError {
-        let failure = error as NSError
-        lock.lock()
-        defer { lock.unlock() }
-        return NSError(domain: failure.domain, code: failure.code, userInfo: [
-            NSLocalizedDescriptionKey: failure.localizedDescription, "styleTrustStage": trustStage
-        ])
-    }
-
-    init(root: URL, certificate: Data) {
-        host = root.host ?? ""
-        port = root.port ?? 443
-        self.certificate = certificate
-    }
-
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let space = challenge.protectionSpace
-        setStage("endpoint")
-        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              space.host.caseInsensitiveCompare(host) == .orderedSame, space.port == port,
-              let trust = space.serverTrust, let anchor = SecCertificateCreateWithData(nil, certificate as CFData) else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-        setStage("configure-anchor")
-        guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
-              SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
-              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-        var error: CFError?
-        guard SecTrustEvaluateWithError(trust, &error) else {
-            setStage("evaluation-" + String(error.map { CFErrorGetCode($0) } ?? 0))
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-        setStage("leaf-pin")
-        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              let leaf = chain.first, SecCertificateCopyData(leaf) as Data == certificate else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-        setStage("verified")
-        completionHandler(.useCredential, URLCredential(trust: trust))
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-}
-
 struct StyleServiceClient: Sendable {
     let root: URL
     private let profile: StyleDeviceProfile
@@ -188,45 +121,7 @@ struct StyleServiceClient: Sendable {
     }
 
     private func send(path: String, body: Data?) async throws -> Data {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 180
-        configuration.timeoutIntervalForResource = 240
-        configuration.urlCache = nil
-        configuration.urlCredentialStorage = nil
-        configuration.httpCookieStorage = nil
-        let transport = StyleTransportDelegate(root: root, certificate: profile.certificate)
-        let session = URLSession(configuration: configuration, delegate: transport, delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        var request = URLRequest(url: root.appendingPathComponent(path))
-        request.httpMethod = body == nil ? "GET" : "POST"
-        request.httpBody = body
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        request.setValue("Bearer \(profile.token)", forHTTPHeaderField: "Authorization")
-        // Read the stream with a hard response cap rather than buffering arbitrary bytes.
-        let bytes: URLSession.AsyncBytes
-        let response: URLResponse
-        do {
-            (bytes, response) = try await session.bytes(for: request)
-        } catch {
-            throw transport.diagnostic(for: error)
-        }
-        guard let http = response as? HTTPURLResponse else { throw StyleServiceError.invalidResponse }
-        switch http.statusCode {
-        case 200: break
-        case 300...399: throw StyleServiceError.redirect
-        case 401, 403: throw StyleServiceError.unauthorized
-        case 429: throw StyleServiceError.overloaded
-        default: throw StyleServiceError.server(http.statusCode)
-        }
-        let limit = 20 * 1024 * 1024
-        if response.expectedContentLength > limit { throw StyleServiceError.tooLarge }
-        var data = Data()
-        for try await byte in bytes {
-            if data.count >= limit { throw StyleServiceError.tooLarge }
-            data.append(byte)
-        }
-        try Task.checkCancellation()
-        return data
+        let connection = try PairedStyleConnection(endpoint: root, peerCertificate: profile.certificate)
+        return try await connection.request(url: root.appendingPathComponent(path), token: profile.token, body: body)
     }
 }
