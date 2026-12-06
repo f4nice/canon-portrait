@@ -527,6 +527,7 @@ actor CCAPIClient {
 
     private static func makeSession(for root: URL) throws -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCredentialStorage = nil
         configuration.allowsCellularAccess = false
         configuration.timeoutIntervalForRequest = 12
         configuration.timeoutIntervalForResource = 60
@@ -536,6 +537,7 @@ actor CCAPIClient {
         if root.scheme?.lowercased() == "https", let host = root.host,
            let profile = try CameraTrustProfile.load(), profile.matches(host: host, port: root.port ?? 443) {
             delegate.cameraTrust = profile
+            delegate.cameraLogin = try CameraDigestLogin.load(for: profile)
         }
         #endif
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
@@ -568,6 +570,21 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
     #if canImport(Security)
     // Configured before the session is created. Each session is restricted to one camera origin.
     fileprivate var cameraTrust: CameraTrustProfile?
+    fileprivate var cameraLogin: CameraDigestLogin?
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+            urlSession(session, didReceive: challenge, completionHandler: completionHandler)
+            return
+        }
+        if let credential = cameraLogin?.credential(for: space, failures: challenge.previousFailureCount) {
+            completionHandler(.useCredential, credential)
+        } else {
+            completionHandler(.rejectProtectionSpace, nil)
+        }
+    }
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {

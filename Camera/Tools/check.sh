@@ -34,6 +34,7 @@ compile_and_run() {
 }
 
 ccapi_sources=(
+    Camera/PortraitCamera/CCAPI/CameraDigestLogin.swift
     Camera/PortraitCamera/CCAPI/CameraTrustProfile.swift
     Camera/PortraitCamera/CCAPI/CCAPIModels.swift
     Camera/PortraitCamera/CCAPI/CCAPIParsing.swift
@@ -107,7 +108,7 @@ CERT
         done
     )
     "${swift_compiler[@]}" "${swift_flags[@]}" -module-cache-path "$check_tmp_dir/module-cache" \
-        Camera/PortraitCamera/CCAPI/{CameraTrustProfile,CCAPIModels,CCAPIParsing}.swift \
+        Camera/PortraitCamera/CCAPI/{CameraTrustProfile,CameraDigestLogin,CCAPIModels,CCAPIParsing}.swift \
         Camera/Tools/camera_trust_check.swift -o "$check_tmp_dir/camera_trust_check"
     "$check_tmp_dir/camera_trust_check" "$check_tmp_dir"
     compile_and_run render_check \
