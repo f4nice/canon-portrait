@@ -76,6 +76,23 @@ private final class StyleTransportDelegate: NSObject, URLSessionTaskDelegate, @u
     let host: String
     let port: Int
     let certificate: Data
+    private let lock = NSLock()
+    private var trustStage = "before-challenge"
+
+    private func setStage(_ stage: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        trustStage = stage
+    }
+
+    func diagnostic(for error: Error) -> NSError {
+        let failure = error as NSError
+        lock.lock()
+        defer { lock.unlock() }
+        return NSError(domain: failure.domain, code: failure.code, userInfo: [
+            NSLocalizedDescriptionKey: failure.localizedDescription, "styleTrustStage": trustStage
+        ])
+    }
 
     init(root: URL, certificate: Data) {
         host = root.host ?? ""
@@ -86,18 +103,33 @@ private final class StyleTransportDelegate: NSObject, URLSessionTaskDelegate, @u
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
+        setStage("endpoint")
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               space.host.caseInsensitiveCompare(host) == .orderedSame, space.port == port,
-              let trust = space.serverTrust, let anchor = SecCertificateCreateWithData(nil, certificate as CFData),
-              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              let leaf = chain.first, SecCertificateCopyData(leaf) as Data == certificate,
-              SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
-              SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
-              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
-              SecTrustEvaluateWithError(trust, nil) else {
+              let trust = space.serverTrust, let anchor = SecCertificateCreateWithData(nil, certificate as CFData) else {
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
+        setStage("configure-anchor")
+        guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
+              SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        var error: CFError?
+        guard SecTrustEvaluateWithError(trust, &error) else {
+            setStage("evaluation-" + String(error.map { CFErrorGetCode($0) } ?? 0))
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        setStage("leaf-pin")
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first, SecCertificateCopyData(leaf) as Data == certificate else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        setStage("verified")
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 
@@ -162,7 +194,8 @@ struct StyleServiceClient: Sendable {
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
-        let session = URLSession(configuration: configuration, delegate: StyleTransportDelegate(root: root, certificate: profile.certificate), delegateQueue: nil)
+        let transport = StyleTransportDelegate(root: root, certificate: profile.certificate)
+        let session = URLSession(configuration: configuration, delegate: transport, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: root.appendingPathComponent(path))
         request.httpMethod = body == nil ? "GET" : "POST"
@@ -171,7 +204,13 @@ struct StyleServiceClient: Sendable {
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         request.setValue("Bearer \(profile.token)", forHTTPHeaderField: "Authorization")
         // Read the stream with a hard response cap rather than buffering arbitrary bytes.
-        let (bytes, response) = try await session.bytes(for: request)
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await session.bytes(for: request)
+        } catch {
+            throw transport.diagnostic(for: error)
+        }
         guard let http = response as? HTTPURLResponse else { throw StyleServiceError.invalidResponse }
         switch http.statusCode {
         case 200: break

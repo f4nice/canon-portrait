@@ -81,7 +81,10 @@ final class ModelStudio {
                 record("style-connection.json", ["connected": true, "engines": capabilities.engines.map { ["id": $0.id, "available": $0.available] }])
                 connectionMessage = "服务器已连接 · \(capabilities.engines.filter(\.available).count)/3 个引擎就绪"
             } catch {
-                record("style-connection.json", ["connected": false, "errorCode": (error as NSError).code])
+                let failure = error as NSError
+                var fields: [String: Any] = ["connected": false, "errorCode": failure.code]
+                if let stage = failure.userInfo["styleTrustStage"] as? String { fields["trustStage"] = stage }
+                record("style-connection.json", fields)
                 connectionMessage = "风格服务器连接失败：\(error.localizedDescription)"
             }
         }

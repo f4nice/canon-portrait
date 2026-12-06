@@ -48,9 +48,9 @@ git log --oneline --left-right HEAD...origin/cursor/ios-mvp-f0a4
 - 迁入时有深色拍摄界面、服务端三种引擎适配代码和 iOS 服务客户端。浏览页的模型操作入口、服务器的权重和常驻服务当时尚未就绪。
 - 当前阶段为自用 iPhone 测试。全尺寸导出、分享、TestFlight 与 App Store 发布分别验收。
 
-## iPhone 跟拍测试 · 0.3.0（构建 3）
+## iPhone 跟拍测试 · 0.3.0（构建 4）
 
-4 核、16 GiB 的相机服务器运行 Irodori、CLIPtone 和 SigLIP。手机通过配对的局域网 TLS 入口访问。测试 Mac 将配置临时放入 App 容器的 `Library/Caches/style-device.json`。App 写入设备钥匙串后移除临时文件。令牌和 TLS 私钥在源码与安装包之外管理。
+4 核、16 GiB 的相机服务器运行 Irodori、CLIPtone 和 SigLIP。手机通过配对的局域网 TLS 入口访问。测试版在 Info.plist 中为该单台开发服务器配置 ATS 例外，以便 URLSession 评估配对证书。风格客户端仅接受 HTTPS，核验主机、端口、SSL 策略和证书指纹。测试 Mac 将配置临时放入 App 容器的 `Library/Caches/style-device.json`。App 写入设备钥匙串后移除临时文件。令牌和 TLS 私钥在源码与安装包之外管理。
 
 USB 连接机身时，iPhone 同时连接能访问服务器的 Wi-Fi。使用 CCAPI 时，相机、手机和服务器需要可互通。在拍摄模式开启跟拍和服务器预览，机身选 JPEG 或 RAW+JPEG。App 将最长边 1280 像素的预览发往服务，显示调色结果与 SigLIP 对原图的首选风格。自动调参保留独立开关。
 
