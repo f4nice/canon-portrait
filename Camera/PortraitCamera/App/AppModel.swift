@@ -535,6 +535,7 @@ final class AppModel {
     private func adjustNextShot(_ ticket: FollowPhotoTicket, using client: CCAPIClient, epoch: UUID,
                                 revision: UInt64, baseline: CameraSettings, metadata: CameraPhotoMetadata,
                                 suggestion: ExposureSuggestion) async {
+        let tuningConnectionID = connectionID
         var names = [CCAPIName.exposure, CCAPIName.whiteBalance]
         while !names.isEmpty {
             guard mayAdjust(ticket, epoch: epoch, revision: revision) else {
@@ -572,13 +573,17 @@ final class AppModel {
                 else { settings.whiteBalance = confirmed }
                 adjustmentLog.append("已读回确认 \(name == CCAPIName.exposure ? "曝光补偿" : "白平衡")：\(CCAPIText.settingValue(confirmed))。")
             } catch {
-                guard accepts(epoch) else { return }
-                adjustmentLog.append(message(from: error))
                 if let ccapi = error as? CCAPIError,
-                   ccapi == .settingAcceptedUnconfirmed || ccapi == .settingReadbackMismatch {
+                   (ccapi == .settingAcceptedUnconfirmed || ccapi == .settingReadbackMismatch),
+                   tuningConnectionID == connectionID {
+                    // Leaving shooting mode cannot turn an uncertain, already-sent
+                    // write into a confirmed failure. Pause even after epoch change.
                     autoAdjustEnabled = false
                     adjustmentRevision &+= 1
+                    adjustmentLog.append(message(from: error))
                     adjustmentLog.append("自动调参已暂停。请核对机身设置后再开启；不会重试刚才的写入。")
+                } else if accepts(epoch) {
+                    adjustmentLog.append(message(from: error))
                 }
                 // No second setting after a failed or unconfirmed request.
                 return
