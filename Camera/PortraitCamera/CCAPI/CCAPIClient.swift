@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Security)
+import Security
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -23,7 +26,13 @@ actor CCAPIClient {
     private var shutterInFlight = false
 
     static func connect(root: URL) async throws -> CCAPIClient {
-        try await connect(root: root, session: makeSession())
+        let session = try makeSession(for: root)
+        do {
+            return try await connect(root: root, session: session)
+        } catch {
+            session.invalidateAndCancel()
+            throw error
+        }
     }
 
     /// Allows an isolated URLProtocol session in transport checks.
@@ -230,7 +239,7 @@ actor CCAPIClient {
 
     private func shouldTryAnotherVersion(_ error: CCAPIError) -> Bool {
         switch error {
-        case .cancelled, .unauthorized, .timedOut, .unreachable, .insecureHTTPBlocked, .invalidAddress,
+        case .cancelled, .unauthorized, .timedOut, .unreachable, .insecureHTTPBlocked, .cameraCertificate, .invalidAddress,
              .eventPollingBusy, .invalidContentLocator, .settingAcceptedUnconfirmed, .settingReadbackMismatch:
             return false
         case .requestFailed(_, _), .notCCAPI, .unexpectedResponse, .noJPEG:
@@ -516,13 +525,20 @@ actor CCAPIClient {
         }
     }
 
-    private static func makeSession() -> URLSession {
+    private static func makeSession(for root: URL) throws -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.allowsCellularAccess = false
         configuration.timeoutIntervalForRequest = 12
         configuration.timeoutIntervalForResource = 60
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: configuration, delegate: CCAPINoRedirects(), delegateQueue: nil)
+        let delegate = CCAPISessionDelegate()
+        #if canImport(Security)
+        if root.scheme?.lowercased() == "https", let host = root.host,
+           let profile = try CameraTrustProfile.load(), profile.matches(host: host, port: root.port ?? 443) {
+            delegate.cameraTrust = profile
+        }
+        #endif
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
     private nonisolated static func sameOrigin(_ left: URL, _ right: URL) -> Bool {
@@ -537,7 +553,10 @@ actor CCAPIClient {
             return .timedOut
         case .cancelled:
             return .cancelled
-        case .appTransportSecurityRequiresSecureConnection, .secureConnectionFailed:
+        case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+             .serverCertificateHasUnknownRoot, .secureConnectionFailed:
+            return .cameraCertificate
+        case .appTransportSecurityRequiresSecureConnection:
             return .insecureHTTPBlocked
         default:
             return .unreachable
@@ -545,7 +564,27 @@ actor CCAPIClient {
     }
 }
 
-private final class CCAPINoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    #if canImport(Security)
+    // Configured before the session is created. Each session is restricted to one camera origin.
+    fileprivate var cameraTrust: CameraTrustProfile?
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let cameraTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard space.protocol?.lowercased() == "https", let trust = space.serverTrust,
+              cameraTrust.accepts(trust, host: space.host, port: space.port) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+    #endif
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {

@@ -143,6 +143,8 @@ func run() throws {
     let bare = try CameraAddress.rootURL(from: "192.168.1.2")
     expect(bare.scheme == "http")
     expect(bare.port == 8080)
+    let secure = try CameraAddress.rootURL(from: "https://192.0.2.44/ccapi")
+    expect(secure.port == 443)
     do {
         _ = try CameraAddress.rootURL(from: "ftp://192.168.1.2")
         expect(false)

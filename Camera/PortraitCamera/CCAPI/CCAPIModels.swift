@@ -18,7 +18,7 @@ enum CameraAddress {
         components.scheme = scheme
         guard let host = components.host, !host.isEmpty else { throw CCAPIError.invalidAddress }
         if components.port == nil {
-            components.port = 8080
+            components.port = scheme == "https" ? 443 : 8080
         }
         components.user = nil
         components.password = nil
@@ -72,6 +72,7 @@ enum CCAPIError: Error, Equatable {
     case invalidAddress
     case unreachable
     case timedOut
+    case cameraCertificate
     case insecureHTTPBlocked
     case unauthorized
     case requestFailed(status: Int, message: String?)
@@ -92,6 +93,8 @@ enum CCAPIError: Error, Equatable {
             return "找不到相机。请确认手机已加入相机 Wi-Fi，并且相机已打开 CCAPI。"
         case .timedOut:
             return "相机没有及时响应。请靠近相机后再试。"
+        case .cameraCertificate:
+            return "无法验证机身的 HTTPS 证书。请核对机身地址、日期和已配对的相机证书。"
         case .insecureHTTPBlocked:
             return "系统拦截了明文 HTTP。请使用相机的局域网地址。"
         case .unauthorized:

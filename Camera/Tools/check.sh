@@ -34,6 +34,7 @@ compile_and_run() {
 }
 
 ccapi_sources=(
+    Camera/PortraitCamera/CCAPI/CameraTrustProfile.swift
     Camera/PortraitCamera/CCAPI/CCAPIModels.swift
     Camera/PortraitCamera/CCAPI/CCAPIParsing.swift
 )
@@ -78,6 +79,37 @@ compile_and_run style_context_check \
     Camera/Tools/style_context_check.swift
 
 if [[ "$(uname -s)" == Darwin ]]; then
+    (
+        cd "$check_tmp_dir"
+        cat > ca.cnf <<'CERT'
+[req]
+distinguished_name=dn
+x509_extensions=ca
+[dn]
+[ca]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+CERT
+        for ca in root other; do
+            openssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 2 -subj "/CN=Camera fixture $ca" \
+                -config ca.cnf -keyout "$ca.key" -out "$ca.pem" >/dev/null 2>&1
+            openssl x509 -in "$ca.pem" -outform DER -out "$ca.der"
+        done
+        openssl req -new -newkey rsa:2048 -nodes -subj "/CN=Camera fixture" -keyout leaf.key -out leaf.csr >/dev/null 2>&1
+        for leaf in leaf wrong-name; do
+            ip=192.0.2.44
+            if [[ "$leaf" == wrong-name ]]; then ip=192.0.2.45; fi
+            printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:%s\n' "$ip" > leaf.ext
+            openssl x509 -req -in leaf.csr -CA root.pem -CAkey root.key -CAcreateserial -days 1 -sha256 \
+                -extfile leaf.ext -out "$leaf.pem" >/dev/null 2>&1
+            openssl x509 -in "$leaf.pem" -outform DER -out "$leaf.der"
+        done
+    )
+    "${swift_compiler[@]}" "${swift_flags[@]}" -module-cache-path "$check_tmp_dir/module-cache" \
+        Camera/PortraitCamera/CCAPI/{CameraTrustProfile,CCAPIModels,CCAPIParsing}.swift \
+        Camera/Tools/camera_trust_check.swift -o "$check_tmp_dir/camera_trust_check"
+    "$check_tmp_dir/camera_trust_check" "$check_tmp_dir"
     compile_and_run render_check \
         "${ccapi_sources[@]}" \
         Camera/PortraitCamera/App/NextShotPlanner.swift \
