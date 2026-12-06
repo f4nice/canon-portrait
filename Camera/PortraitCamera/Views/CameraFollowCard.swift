@@ -42,6 +42,5 @@ struct CameraFollowCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .accessibilityIdentifier("camera.followCard")
     }
 }
