@@ -18,6 +18,7 @@ struct PhotoWorkflowState {
     enum Operation: Equatable {
         case importing
         case capturing
+        case cameraPhoto
     }
 
     private(set) var operation: Operation?

@@ -52,6 +52,21 @@ compile_and_run workflow_check \
     Camera/PortraitCamera/App/PhotoWorkflowState.swift \
     Camera/Tools/workflow_check.swift
 
+compile_and_run event_transport_check \
+    "${ccapi_sources[@]}" \
+    Camera/PortraitCamera/CCAPI/CCAPIClient.swift \
+    Camera/Tools/event_transport_check.swift
+
+compile_and_run follow_state_check \
+    Camera/PortraitCamera/App/CameraFollowState.swift \
+    Camera/Tools/follow_state_check.swift
+
+compile_and_run next_shot_check \
+    "${ccapi_sources[@]}" \
+    Camera/PortraitCamera/Analysis/ExposureHeuristics.swift \
+    Camera/PortraitCamera/App/NextShotPlanner.swift \
+    Camera/Tools/next_shot_check.swift
+
 compile_and_run style_context_check \
     Camera/PortraitCamera/Analysis/ExposureHeuristics.swift \
     Camera/PortraitCamera/Analysis/StyleContext.swift \
@@ -59,6 +74,9 @@ compile_and_run style_context_check \
 
 if [[ "$(uname -s)" == Darwin ]]; then
     compile_and_run render_check \
+        "${ccapi_sources[@]}" \
+        Camera/PortraitCamera/App/NextShotPlanner.swift \
+        Camera/PortraitCamera/Analysis/PhotoMetadataReader.swift \
         Camera/PortraitCamera/Analysis/ExposureHeuristics.swift \
         Camera/PortraitCamera/Analysis/StyleContext.swift \
         Camera/PortraitCamera/Analysis/ImageSampler.swift \

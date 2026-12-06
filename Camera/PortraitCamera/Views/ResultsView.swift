@@ -11,6 +11,7 @@ struct ResultsView: View {
                 if model.originalImage == nil && !model.isRendering {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
+                            browseModeNotice
                             ContentUnavailableView {
                                 Label("还没有照片", systemImage: "photo")
                             } description: {
@@ -31,6 +32,8 @@ struct ResultsView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
+                            browseModeNotice
+                            if let source = model.latestPhotoSource { Text(source).font(.footnote).foregroundStyle(.secondary) }
                             ZStack {
                                 RoundedRectangle(cornerRadius: 16)
                                     .fill(Color.black.opacity(0.9))
@@ -105,7 +108,14 @@ struct ResultsView: View {
                     .scrollDismissesKeyboard(.interactively)
                 }
             }
-            .navigationTitle("成片")
+            .navigationTitle("浏览模式")
         }
+    }
+
+    private var browseModeNotice: some View {
+        Label("浏览模式：看图、导入和调色。已停止跟拍和自动调参；返回拍摄模式后只处理此后新照片。", systemImage: "photo.on.rectangle")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("camera.browseMode")
     }
 }

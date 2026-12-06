@@ -8,6 +8,7 @@ struct ShootView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    CameraFollowCard()
                     ZStack {
                         RoundedRectangle(cornerRadius: 16)
                             .fill(Color.black)
@@ -17,7 +18,9 @@ struct ShootView: View {
                                 .scaledToFit()
                                 .padding(4)
                         } else {
-                            Text(model.isConnected ? "正在获取实时取景…" : "连接相机后，这里会显示取景画面")
+                            Text(model.isConnected
+                                 ? (model.liveViewMessage == nil ? "正在获取实时取景…" : "实时取景暂不可用，仍可接收机身新照片")
+                                 : "连接相机后，这里会显示取景画面")
                                 .foregroundStyle(.white.opacity(0.85))
                                 .multilineTextAlignment(.center)
                                 .padding()
@@ -29,7 +32,23 @@ struct ShootView: View {
 
                     AdviceCard(suggestion: model.suggestion, bins: model.analysisBins)
 
-                    StyleContextCard(source: .liveView)
+                    if model.resultIsCameraPhoto, let image = model.displayedResult {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(model.latestPhotoSource ?? "最近收到的相机照片")
+                                .font(.headline)
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxHeight: 320)
+                                .accessibilityIdentifier("camera.lastPhoto")
+                            Button("浏览这张照片（暂停跟拍）") { model.tab = .results }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("camera.browseLastPhoto")
+                            if let message = model.resultMessage { StatusText(text: message) }
+                        }
+                    }
+
+                    StyleContextCard(source: model.resultIsCameraPhoto ? .original : .liveView)
 
                     if model.isConnected {
                         Text(settingsSummary)
@@ -40,12 +59,13 @@ struct ShootView: View {
                     Button {
                         Task { await model.capture() }
                     } label: {
-                        Text(model.isCapturing ? "正在拍摄…" : "拍摄")
+                        Text(model.isCapturing ? "等待相机新照片…" : "App 快门")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(!model.isConnected || model.isProcessingPhoto)
+                    .disabled(!model.isConnected || !model.eventReady || model.isProcessingPhoto)
+                    .accessibilityIdentifier("camera.shutter")
 
                     if !model.isConnected {
                         Text("没有相机时不能按快门。可以从相册导入一张照片，仍然会分析亮度并生成风格。")
@@ -66,7 +86,7 @@ struct ShootView: View {
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("拍摄")
+            .navigationTitle("拍摄模式")
             .onAppear { model.shootScreenDidAppear() }
             .onDisappear { model.shootScreenDidDisappear() }
         }

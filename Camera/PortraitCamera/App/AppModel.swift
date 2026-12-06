@@ -12,7 +12,16 @@ enum AppTab: Hashable {
 @MainActor
 @Observable
 final class AppModel {
-    var tab: AppTab = .connect
+    var tab: AppTab = .connect {
+        didSet {
+            guard (oldValue == .shoot) != (tab == .shoot) else { return }
+            invalidateFollow(reason: tab == .shoot
+                ? "进入拍摄模式，重新建立新照片基线。"
+                : "浏览模式：停止跟拍和自动调参。返回拍摄模式后只接收新照片。")
+            if tab == .shoot { startEventMonitor() }
+            else { stopLiveView() }
+        }
+    }
     var addressText: String = CameraAddress.commonExample
 
     private(set) var phase: ConnectionPhase = .disconnected
@@ -41,6 +50,7 @@ final class AppModel {
     private var originalData: Data?
     private var resultStats: LuminanceStats?
     private var previewStats: LuminanceStats?
+    private(set) var resultIsCameraPhoto = false
 
     var hasContextChanges: Bool {
         goalDraft != styleGoal || situationDraft.trimmingCharacters(in: .whitespacesAndNewlines) != appliedSituation
@@ -69,9 +79,29 @@ final class AppModel {
     private var photoWorkflow = PhotoWorkflowState()
     private var shootVisible = false
 
-    var isCapturing: Bool { photoWorkflow.operation == .capturing }
+    private(set) var followEnabled = true
+    private(set) var autoAdjustEnabled = true
+    private(set) var followStatus = "连接相机后，前台自动接收新照片。"
+    private(set) var eventReady = false
+    private(set) var pendingPhotoCount = 0
+    private(set) var skippedPhotoCount = 0
+    private(set) var latestPhotoSource: String?
+    private(set) var adjustmentLog: [String] = []
+    private var foregroundActive = true
+    private var followState = CameraFollowState()
+    private var followEpoch = UUID()
+    private var eventTask: Task<Void, Never>?
+    private var pollTask: (id: UUID, startedAt: Date, task: Task<Void, Error>)?
+    private var workerTask: Task<Void, Never>?
+    private var workerID: UUID?
+    private var appCaptureToken: UUID?
+    private var isTriggeringShutter = false
+    private var adjustmentRevision: UInt64 = 0
+    private var adjustmentInFlight = false
 
-    var isProcessingPhoto: Bool { photoWorkflow.isBusy || isRendering }
+    var isCapturing: Bool { isTriggeringShutter || appCaptureToken != nil }
+
+    var isProcessingPhoto: Bool { photoWorkflow.isBusy || isRendering || isCapturing || workerTask != nil }
 
     var isConnected: Bool {
         client != nil && phase == .connected
@@ -83,8 +113,11 @@ final class AppModel {
 
     func connect() async {
         guard phase != .connecting, !isCapturing else { return }
+        invalidateFollow(reason: "正在连接，建立新照片基线。")
+        followState = CameraFollowState()
         stopLiveView()
         connectionID = UUID()
+        let requestedConnectionID = connectionID
         clearLiveViewAnalysis()
         let previous = client
         client = nil
@@ -93,25 +126,34 @@ final class AppModel {
         settings = CameraSettings()
         device = CCAPIDevice()
         await previous?.shutdown()
+        guard requestedConnectionID == connectionID, phase == .connecting else { return }
 
         do {
             let root = try CameraAddress.rootURL(from: addressText)
             let connected = try await CCAPIClient.connect(root: root)
+            let newDevice = await connected.device()
+            let newSettings = await connected.currentSettings()
+            guard requestedConnectionID == connectionID, phase == .connecting else {
+                await connected.shutdown()
+                return
+            }
             client = connected
-            device = await connected.device()
-            settings = await connected.currentSettings()
+            device = newDevice
+            settings = newSettings
             phase = .connected
             addressText = CameraAddress.displayString(for: root)
             if settings.aperture == nil && settings.shutter == nil && settings.iso == nil
                 && settings.exposure == nil && settings.whiteBalance == nil {
                 connectionDetail = "已连接，但没有读到曝光设置。仍可以尝试拍摄。"
             } else {
-                connectionDetail = "已连接。可以到「拍摄」页一键拍照。"
+                connectionDetail = "已连接。App 在前台时可跟随机身拍摄，也可使用 App 快门。"
             }
+            startEventMonitor()
             if shootVisible {
                 startLiveViewIfPossible()
             }
         } catch {
+            guard requestedConnectionID == connectionID else { return }
             client = nil
             phase = .failed
             connectionDetail = message(from: error)
@@ -119,6 +161,7 @@ final class AppModel {
     }
 
     func disconnect() {
+        invalidateFollow(reason: "已断开，停止接收和自动调参。")
         stopLiveView()
         connectionID = UUID()
         let previous = client
@@ -129,6 +172,29 @@ final class AppModel {
         settings = CameraSettings()
         clearLiveViewAnalysis()
         Task { await previous?.shutdown() }
+    }
+
+    func setForegroundActive(_ active: Bool) {
+        guard foregroundActive != active else { return }
+        foregroundActive = active
+        invalidateFollow(reason: active ? "回到前台，重新建立照片基线。" : "后台已暂停接收和调参；回到前台后只处理新照片。")
+        if active { startEventMonitor(); startLiveViewIfPossible() }
+        else { stopLiveView() }
+    }
+
+    func setFollowEnabled(_ enabled: Bool) {
+        guard followEnabled != enabled else { return }
+        followEnabled = enabled
+        invalidateFollow(reason: enabled ? "正在建立基线，随后接收新照片。" : "机身跟拍已暂停；App 快门仍可使用。")
+        startEventMonitor()
+    }
+
+    func setAutoAdjustEnabled(_ enabled: Bool) {
+        guard autoAdjustEnabled != enabled else { return }
+        autoAdjustEnabled = enabled
+        adjustmentRevision &+= 1
+        adjustmentLog = [enabled ? "已开启。只对后续新照片尝试调整下一张设置。" : "已暂停自动调参，仍可接收、分析和预览新照片。"]
+        if adjustmentInFlight { adjustmentLog.append("先前已发送的设置请求可能仍会完成，后续请求已停止。") }
     }
 
     func shootScreenDidAppear() {
@@ -145,65 +211,63 @@ final class AppModel {
 
     func capture() async {
         guard !isProcessingPhoto else { return }
-        guard let client, isConnected else {
-            shootMessage = "还没有连接相机。可以先从相册导入一张照片，查看闪光建议和自动风格。"
+        guard let client, isConnected, foregroundActive, eventReady else {
+            shootMessage = "请先连接相机并等待新照片接收就绪。"
             return
         }
-        guard photoWorkflow.begin(.capturing) else { return }
-        let captureConnectionID = connectionID
-        shootMessage = "正在分析画面并拍摄…"
-        liveViewTask?.cancel()
-        liveViewTask = nil
-        liveGeneration += 1
+        let epoch = followEpoch
+        isTriggeringShutter = true
+        stopLiveView()
         defer {
-            photoWorkflow.finish()
-            if shootVisible && tab == .shoot {
-                startLiveViewIfPossible()
-            }
+            isTriggeringShutter = false
+            startPhotoWorker()
+            startLiveViewIfPossible()
         }
-
-        await client.waitUntilIdle()
-        await client.stopLiveView()
-        guard captureConnectionID == connectionID, isConnected else { return }
-        // Refresh the actual camera compensation before adding a relative adjustment.
-        let currentSettings = await client.currentSettings()
-        guard captureConnectionID == connectionID, isConnected else { return }
-        settings = currentSettings
-        var captureSuggestion: ExposureSuggestion?
-        if let frame = recentLiveViewFrame,
-           let jpeg = frame.jpegIfFresh(for: captureConnectionID, at: Date()),
-           let stats = await Self.sample(jpeg),
-           frame.jpegIfFresh(for: captureConnectionID, at: Date()) != nil,
-           captureConnectionID == connectionID {
-            captureSuggestion = StyleContext.captureSuggestion(from: stats, goal: styleGoal, situation: appliedSituation)
-            suggestion = captureSuggestion
-            analysisBins = stats.bins
-        }
-
-        let notes = await applySuggestion(using: client, suggestion: captureSuggestion, connectionID: captureConnectionID)
-        guard captureConnectionID == connectionID, isConnected else { return }
         do {
-            let jpeg = try await client.captureJPEG()
-            guard captureConnectionID == connectionID, isConnected else { return }
-            var lines = ["已拍摄并下载 JPEG，按目标生成了成片预览。"]
-            lines.append(contentsOf: notes)
-            shootMessage = nil
-            await present(data: jpeg, note: lines.joined(separator: "\n"))
-        } catch let error as CCAPIError where error == .noJPEG {
-            shootMessage = "快门已经按下。" + error.userMessage
-        } catch CCAPIError.cancelled {
-            shootMessage = nil
+            await liveViewStopTask?.value
+            guard accepts(epoch) else { return }
+            // One event consumer, including the final check before a requested shutter.
+            try await pollEvents(using: client, epoch: epoch, freshAfter: Date())
+            guard accepts(epoch), eventReady else { return }
+            guard followState.pendingCount == 0, !photoWorkflow.isBusy else {
+                shootMessage = "相机有新照片待处理，请稍后再按 App 快门。"
+                return
+            }
+            let token = UUID()
+            appCaptureToken = token
+            shootMessage = "正在发送一次快门请求…"
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(25))
+                guard let self, self.followEpoch == epoch, self.appCaptureToken == token else { return }
+                self.appCaptureToken = nil
+                self.shootMessage = "等待新增 JPEG 超时。不会重复按快门；相机照片仍以实际接收事件为准。"
+                self.startPhotoWorker()
+                self.startLiveViewIfPossible()
+            }
+            // No pre-shot adjustment and no second poller inside captureJPEG().
+            try await client.triggerShutter()
+            guard accepts(epoch) else { return }
+            if appCaptureToken == token {
+                shootMessage = "快门请求已接受，等待相机新增照片。机身与 App 同时拍摄时不推断照片归属。"
+            }
         } catch {
-            shootMessage = message(from: error)
+            guard accepts(epoch) else { return }
+            if appCaptureToken != nil {
+                shootMessage = "快门请求未确认。不会自动重试。" + message(from: error)
+            }
         }
     }
 
     func importItem(_ item: PhotosPickerItem) async {
         guard !isProcessingPhoto else { return }
         guard photoWorkflow.begin(.importing) else { return }
+        // A deliberate import should stay on screen and must never drive camera writes.
+        if followEnabled { setFollowEnabled(false) }
+        adjustmentLog = ["相册来源只分析与预览；机身跟拍已暂停，重新开启后只接收新照片。"]
         stopLiveView()
         defer {
             photoWorkflow.finish()
+            startPhotoWorker()
             if shootVisible && tab == .shoot {
                 startLiveViewIfPossible()
             }
@@ -238,6 +302,7 @@ final class AppModel {
             isApplyingContext = false
             isRendering = false
             if shootVisible && tab == .shoot { startLiveViewIfPossible() }
+            startPhotoWorker()
         }
         if let data = originalData {
             let stats = resultStats
@@ -273,66 +338,275 @@ final class AppModel {
         return styledImages[selectedPreset] ?? originalImage
     }
 
-    private func applySuggestion(using client: CCAPIClient, suggestion: ExposureSuggestion?, connectionID: UUID) async -> [String] {
-        guard connectionID == self.connectionID, isConnected else { return [] }
-        guard let suggestion else {
-            return ["没有取到取景画面，已按相机当前设置拍摄。"]
-        }
-        var notes: [String] = []
-        if let exposure = settings.exposure {
-            if let value = ExposureHeuristics.exposureValueToApply(
-                current: exposure.value,
-                deltaStops: suggestion.exposureDeltaStops,
-                ability: exposure.ability
-            ) {
-                do {
-                    let updated = try await client.writeSetting(exposure, value: value)
-                    guard connectionID == self.connectionID, isConnected else { return notes }
-                    settings.exposure = updated
-                    notes.append("已把曝光补偿设为 \(updated.value)。")
-                } catch {
-                    notes.append("曝光补偿没有写入。\(message(from: error))")
-                }
-            } else if abs(suggestion.exposureDeltaStops) >= 0.3 {
-                notes.append("建议调整曝光，但相机当前可选值里没有更合适的补偿，已保持 \(exposure.value)。")
-            }
-        } else if abs(suggestion.exposureDeltaStops) >= 0.3 {
-            notes.append("相机没有返回曝光补偿，只保留建议。")
-        }
-
-        guard connectionID == self.connectionID, isConnected else { return notes }
-        if let whiteBalance = settings.whiteBalance,
-           let value = ExposureHeuristics.whiteBalanceToApply(
-            current: whiteBalance.value,
-            candidates: suggestion.whiteBalanceCandidates,
-            ability: whiteBalance.ability
-           ) {
-            do {
-                let updated = try await client.writeSetting(whiteBalance, value: value)
-                guard connectionID == self.connectionID, isConnected else { return notes }
-                settings.whiteBalance = updated
-                notes.append("已把白平衡设为 \(CCAPIText.whiteBalance(updated.value))。")
-            } catch {
-                notes.append("白平衡没有写入。\(message(from: error))")
-            }
-        }
-        return notes
+    private func accepts(_ epoch: UUID) -> Bool {
+        followEpoch == epoch && foregroundActive && isConnected && tab == .shoot
     }
 
-    private func present(data: Data, note: String) async {
-        guard let image = UIImage(data: data) else {
-            resultMessage = "照片数据无法打开。"
-            tab = .results
+    private func syncFollowCounts() {
+        pendingPhotoCount = followState.pendingCount
+        skippedPhotoCount = followState.skippedCount
+    }
+
+    private func invalidateFollow(reason: String) {
+        if adjustmentInFlight { adjustmentLog.append("先前已发送的设置结果待核对，模式变化后不再发送后续设置。") }
+        followEpoch = UUID() // Invalidate before cancelling any asynchronous work.
+        eventReady = false
+        eventTask?.cancel()
+        eventTask = nil
+        pollTask?.task.cancel()
+        pollTask = nil
+        workerTask?.cancel() // Its gate is released only by its own defer.
+        appCaptureToken = nil
+        followState.resetBaseline()
+        syncFollowCounts()
+        followStatus = reason
+    }
+
+    private func startEventMonitor() {
+        guard isConnected, foregroundActive, tab == .shoot, eventTask == nil, let client else { return }
+        let epoch = followEpoch
+        eventTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.followEpoch == epoch { self.eventTask = nil } }
+            while !Task.isCancelled && self.accepts(epoch) {
+                do {
+                    try await self.pollEvents(using: client, epoch: epoch)
+                    if self.followState.pauseReason != nil { break }
+                } catch {
+                    guard !Task.isCancelled, self.accepts(epoch) else { break }
+                    self.eventFailure(error)
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    /// All event reads, including pre-write checks, share this single in-flight task.
+    private func pollEvents(using client: CCAPIClient, epoch: UUID, freshAfter: Date? = nil) async throws {
+        while let running = pollTask {
+            try await running.task.value
+            guard accepts(epoch) else { throw CCAPIError.cancelled }
+            if freshAfter.map({ running.startedAt >= $0 }) ?? true { return }
+            // A different waiter may already have installed a fresher poll.
+            if pollTask?.id == running.id { pollTask = nil }
+        }
+        guard accepts(epoch) else { throw CCAPIError.cancelled }
+        let id = UUID()
+        let startedAt = Date()
+        let task = Task<Void, Error> { [weak self] in
+            let locators = try await client.pollAddedEvents()
+            guard let self, self.accepts(epoch), !Task.isCancelled else { throw CCAPIError.cancelled }
+            self.acceptAdded(locators, at: Date())
+        }
+        pollTask = (id, startedAt, task)
+        defer { if pollTask?.id == id { pollTask = nil } }
+        try await task.value
+    }
+
+    private func acceptAdded(_ locators: [String], at date: Date) {
+        if !followEnabled && appCaptureToken == nil && !followState.needsBaseline
+            && (workerTask != nil || followState.pendingCount > 0) {
+            // Preserve a requested App photo across empty/companion polls while
+            // following is off. A different new shot makes its identity uncertain.
+            let ignored = followState.enqueue(locators: locators, at: date)
+            if ignored.didInvalidateAnalysis {
+                followState.resetBaseline()
+                workerTask?.cancel()
+                followStatus = "跟拍已暂停。收到其他拍摄事件，本次归属不确定，已停止旧照片处理和调参。"
+            }
+            syncFollowCounts()
             return
+        }
+        let baseline = followState.needsBaseline || (!followEnabled && appCaptureToken == nil)
+        let update = baseline
+            ? followState.recordBaseline(locators: locators, at: date)
+            : followState.enqueue(locators: locators, at: date)
+        syncFollowCounts()
+        if followState.pauseReason != nil {
+            eventReady = false
+            workerTask?.cancel()
+            appCaptureToken = nil
+            followStatus = "新照片记录达到容量，已停止跟拍和调参。请断开后重新连接，重新建立基线。"
+            return
+        }
+        eventReady = true
+        if baseline {
+            followStatus = followEnabled
+                ? "接收就绪，等待此后机身拍摄的新 JPEG。连接前、暂停或断线期间的排队照片不回补。"
+                : "机身跟拍已暂停；App 快门仍可使用。"
+        } else if update.newJPEGCount > 0 && followState.pendingCount > 0 {
+            if appCaptureToken != nil { shootMessage = "已收到快门等待期间的相机新增 JPEG，由统一接收流程处理。" }
+            appCaptureToken = nil
+            followStatus = update.autoAdjustSuppressed
+                ? "收到连拍或积压照片，优先处理最新 JPEG；本批跳过自动调参。"
+                : "已收到相机新增 JPEG，正在处理。"
+        } else if update.rawOnly {
+            followStatus = "收到新照片事件，但没有 JPEG。请使用 JPEG 或 RAW+JPEG；不会读取旧图代替。"
+        } else if update.skippedCount > 0 {
+            followStatus = "已忽略旧照片的延迟配对，不会重新分析或调参。"
+        }
+        startPhotoWorker()
+    }
+
+    private func eventFailure(_ error: Error) {
+        eventReady = false
+        followState.resetBaseline() // Retain seen identities; discard uncertain pending work.
+        workerTask?.cancel()
+        appCaptureToken = nil
+        syncFollowCounts()
+        followStatus = "接收中断，已停止旧照片调参。正在重连并重建基线。" + message(from: error)
+    }
+
+    private func startPhotoWorker() {
+        guard workerTask == nil, !photoWorkflow.isBusy, !isRendering, !isTriggeringShutter,
+              foregroundActive, eventReady, isConnected, followState.pendingCount > 0,
+              let client else { return }
+        let id = UUID()
+        let epoch = followEpoch
+        workerID = id
+        workerTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.workerID == id {
+                    self.workerTask = nil
+                    self.workerID = nil
+                    self.startPhotoWorker()
+                    self.startLiveViewIfPossible()
+                }
+            }
+            while !Task.isCancelled && self.accepts(epoch) && self.eventReady {
+                guard !self.photoWorkflow.isBusy, !self.isRendering, !self.isTriggeringShutter,
+                      let ticket = self.followState.next() else { break }
+                self.syncFollowCounts()
+                await self.processCameraPhoto(ticket, using: client, epoch: epoch)
+            }
+        }
+    }
+
+    private func current(_ ticket: FollowPhotoTicket, epoch: UUID) -> Bool {
+        accepts(epoch) && eventReady && followState.isLatest(ticket)
+    }
+
+    private func mayAdjust(_ ticket: FollowPhotoTicket, epoch: UUID, revision: UInt64) -> Bool {
+        let age = Date().timeIntervalSince(ticket.receivedAt)
+        return current(ticket, epoch: epoch) && followState.mayAdjust(ticket)
+            && autoAdjustEnabled && adjustmentRevision == revision
+            && age >= 0 && age <= 15 && !Task.isCancelled
+    }
+
+    private func processCameraPhoto(_ ticket: FollowPhotoTicket, using client: CCAPIClient, epoch: UUID) async {
+        guard current(ticket, epoch: epoch), photoWorkflow.begin(.cameraPhoto) else { return }
+        stopLiveView()
+        let adjustmentVersion = adjustmentRevision
+        defer { photoWorkflow.finish() }
+        let source = "相机新增照片 \(CCAPIParsing.filename(ticket.locator)) · #\(ticket.sequence)"
+        do {
+            await liveViewStopTask?.value
+            let baseline = await client.currentSettings()
+            guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            let jpeg = try await client.downloadOriginalJPEG(ticket.locator)
+            guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            let metadata = PhotoMetadataReader.read(jpeg)
+            let stats = await Self.sample(jpeg)
+            guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            let shown = await present(data: jpeg, note: "已自动读取相机新增原片；后续设置调整只作用于下一张。", source: source, openResults: false, preparedStats: stats,
+                valid: { self.current(ticket, epoch: epoch) && !Task.isCancelled })
+            guard shown, current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            adjustmentLog = [source]
+            guard mayAdjust(ticket, epoch: epoch, revision: adjustmentVersion), let stats else {
+                adjustmentLog.append(autoAdjustEnabled
+                    ? "本张只分析与预览：存在更新照片、连拍积压、过期或缺少有效测量，未写相机设置。"
+                    : "自动调参已暂停，本张只分析与预览。")
+                followStatus = "已读取新照片，未调整下一张设置。"
+                return
+            }
+            let suggestion = StyleContext.captureSuggestion(from: stats, goal: styleGoal, situation: appliedSituation)
+            await adjustNextShot(ticket, using: client, epoch: epoch, revision: adjustmentVersion,
+                                 baseline: baseline, metadata: metadata, suggestion: suggestion)
+            if current(ticket, epoch: epoch) { followStatus = "已处理新照片；下一张设置结果见下方记录。" }
+        } catch {
+            guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            followStatus = "这张新增照片未完成处理，不会调整相机。" + message(from: error)
+            adjustmentLog = [source, message(from: error)]
+        }
+    }
+
+    private func adjustNextShot(_ ticket: FollowPhotoTicket, using client: CCAPIClient, epoch: UUID,
+                                revision: UInt64, baseline: CameraSettings, metadata: CameraPhotoMetadata,
+                                suggestion: ExposureSuggestion) async {
+        var names = [CCAPIName.exposure, CCAPIName.whiteBalance]
+        while !names.isEmpty {
+            guard mayAdjust(ticket, epoch: epoch, revision: revision) else {
+                if accepts(epoch) { adjustmentLog.append("后续写入已停止：照片或自动调参状态已变化。") }
+                return
+            }
+            do {
+                // Catch an already-arrived next shot before each individual PUT.
+                try await pollEvents(using: client, epoch: epoch, freshAfter: Date())
+                guard mayAdjust(ticket, epoch: epoch, revision: revision) else { return }
+                let currentSettings = await client.currentSettings()
+                guard mayAdjust(ticket, epoch: epoch, revision: revision) else { return }
+                settings = currentSettings
+                let plan = NextShotPlanner.plan(suggestion: suggestion, baseline: baseline,
+                                                current: currentSettings, metadata: metadata)
+                let name = names.removeFirst()
+                for note in plan.notes where (name == CCAPIName.exposure ? !note.contains("白平衡") : note.contains("白平衡")) && !adjustmentLog.contains(note) {
+                    adjustmentLog.append(note)
+                }
+                guard let change = plan.changes.first(where: { $0.setting.name == name }) else { continue }
+                try await pollEvents(using: client, epoch: epoch, freshAfter: Date())
+                guard mayAdjust(ticket, epoch: epoch, revision: revision) else { return }
+                adjustmentLog.append("正在设置下一张的 \(name == CCAPIName.exposure ? "曝光补偿" : "白平衡")：\(change.value)。")
+                adjustmentInFlight = true
+                let confirmed: CCAPISetting
+                do {
+                    confirmed = try await client.writeSetting(change.setting, value: change.value)
+                    adjustmentInFlight = false
+                } catch {
+                    adjustmentInFlight = false
+                    throw error
+                }
+                guard current(ticket, epoch: epoch) else { return }
+                if name == CCAPIName.exposure { settings.exposure = confirmed }
+                else { settings.whiteBalance = confirmed }
+                adjustmentLog.append("已读回确认 \(name == CCAPIName.exposure ? "曝光补偿" : "白平衡")：\(CCAPIText.settingValue(confirmed))。")
+            } catch {
+                guard accepts(epoch) else { return }
+                adjustmentLog.append(message(from: error))
+                if let ccapi = error as? CCAPIError,
+                   ccapi == .settingAcceptedUnconfirmed || ccapi == .settingReadbackMismatch {
+                    autoAdjustEnabled = false
+                    adjustmentRevision &+= 1
+                    adjustmentLog.append("自动调参已暂停。请核对机身设置后再开启；不会重试刚才的写入。")
+                }
+                // No second setting after a failed or unconfirmed request.
+                return
+            }
+        }
+    }
+
+    @discardableResult
+    private func present(data: Data, note: String, source: String = "相册导入", openResults: Bool = true, preparedStats: LuminanceStats? = nil, valid: () -> Bool = { true }) async -> Bool {
+        guard let image = UIImage(data: data) else {
+            if valid() {
+                resultMessage = "照片数据无法打开。"
+                if openResults { tab = .results }
+            }
+            return false
         }
         isRendering = true
         defer { isRendering = false }
-        let stats = await Self.sample(data)
+        let stats: LuminanceStats?
+        if let preparedStats { stats = preparedStats }
+        else { stats = await Self.sample(data) }
+        guard valid() else { return false }
         let renderSituation = appliedSituation
         let renderGoal = styleGoal
         let rendered = await Task.detached(priority: .userInitiated) {
             StyleRenderer.renderAll(imageData: data, stats: stats, situation: renderSituation)
         }.value
+        guard valid() else { return false }
         var images: [StylePreset: UIImage] = [:]
         for (preset, jpeg) in rendered {
             if let styled = UIImage(data: jpeg) {
@@ -341,6 +615,8 @@ final class AppModel {
         }
         // The operation gate prevents another import/capture from overtaking this
         // work. Publish all photo state together after its asynchronous work ends.
+        latestPhotoSource = source
+        resultIsCameraPhoto = !openResults
         originalImage = image
         originalData = data
         resultStats = stats
@@ -353,11 +629,12 @@ final class AppModel {
             showingOriginal = true
         }
         resultMessage = text
-        tab = .results
+        if openResults { tab = .results }
+        return true
     }
 
     private func startLiveViewIfPossible() {
-        guard isConnected, shootVisible, !isProcessingPhoto, liveViewTask == nil else { return }
+        guard foregroundActive, tab == .shoot, isConnected, shootVisible, !isProcessingPhoto, liveViewTask == nil else { return }
         liveGeneration += 1
         let generation = liveGeneration
         let liveConnectionID = connectionID
@@ -374,6 +651,8 @@ final class AppModel {
     }
 
     private func stopLiveView() {
+        let previousLiveView = liveViewTask
+        let hadLiveView = previousLiveView != nil || recentLiveViewFrame != nil
         liveGeneration += 1
         liveViewTask?.cancel()
         liveViewTask = nil
@@ -381,10 +660,11 @@ final class AppModel {
         previewStats = nil
         suggestion = nil
         analysisBins = []
-        guard let client else { return }
+        guard hadLiveView, let client else { return }
         let pendingStop = liveViewStopTask
         liveViewStopTask = Task {
             await pendingStop?.value
+            await previousLiveView?.value
             await client.stopLiveView()
         }
     }

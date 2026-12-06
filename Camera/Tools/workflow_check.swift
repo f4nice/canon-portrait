@@ -19,6 +19,11 @@ struct WorkflowCheck {
             fatalError("rejected operations must leave the original import in control")
         }
         workflow.finish()
+
+        expect(workflow.begin(.cameraPhoto), "a camera photo acquires the shared photo gate")
+        expect(!workflow.begin(.importing), "import cannot replace an in-flight camera original")
+        expect(!workflow.begin(.capturing), "an App shutter cannot overtake camera-photo processing")
+        workflow.finish()
         expect(!workflow.isBusy, "finishing the import releases the workflow")
         expect(workflow.begin(.capturing), "capture can begin after the import completes")
         expect(!workflow.begin(.importing), "an import cannot overwrite an in-flight capture")

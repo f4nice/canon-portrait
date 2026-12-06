@@ -18,6 +18,9 @@ actor CCAPIClient {
     private var deviceInfo: CCAPIDevice
     private var liveViewVersion: String?
     private var frameInFlight = false
+    private var eventPollInFlight = false
+    private var legacyCaptureInProgress = false
+    private var shutterInFlight = false
 
     static func connect(root: URL) async throws -> CCAPIClient {
         try await connect(root: root, session: makeSession())
@@ -61,13 +64,98 @@ actor CCAPIClient {
         }
         let body = try JSONSerialization.data(withJSONObject: ["value": value])
         let path = "/ccapi/\(setting.version)/shooting/settings/\(setting.name)"
-        _ = try await send(path: path, method: "PUT", body: body, timeout: 8)
+        if Task.isCancelled { throw CCAPIError.cancelled }
         do {
-            return try await readSetting(name: setting.name, preferredVersion: setting.version)
+            _ = try await send(path: path, method: "PUT", body: body, timeout: 8)
+        } catch let error as CCAPIError {
+            switch error {
+            case .timedOut, .unreachable, .cancelled:
+                // Losing the response does not prove that the PUT failed to change the camera.
+                throw CCAPIError.settingAcceptedUnconfirmed
+            case .requestFailed(let status, _) where (500...599).contains(status):
+                // A server error may happen after applying the setting; require explicit recovery.
+                throw CCAPIError.settingAcceptedUnconfirmed
+            default:
+                throw error
+            }
+        }
+        let confirmed: (value: String, ability: [String])
+        do {
+            let result = try await send(path: path, method: "GET", body: nil, timeout: 8)
+            confirmed = try CCAPIParsing.setting(from: result.data)
         } catch {
-            var copy = setting
-            copy.value = value
-            return copy
+            // The PUT may already have changed the camera. Never invent a successful readback.
+            throw CCAPIError.settingAcceptedUnconfirmed
+        }
+        guard confirmed.value == value else { throw CCAPIError.settingReadbackMismatch }
+        return CCAPISetting(name: setting.name, version: setting.version,
+                            value: confirmed.value, ability: confirmed.ability)
+    }
+
+    /// One consumer at a time, including across actor suspension points.
+    func pollAddedEvents() async throws -> [String] {
+        guard !eventPollInFlight, !legacyCaptureInProgress else { throw CCAPIError.eventPollingBusy }
+        eventPollInFlight = true
+        defer { eventPollInFlight = false }
+        return canonicalBatch(try await pollAdded())
+    }
+
+    /// Only triggers the shutter. The application's single event consumer owns all polling.
+    func triggerShutter() async throws {
+        guard !legacyCaptureInProgress, !shutterInFlight else { throw CCAPIError.eventPollingBusy }
+        shutterInFlight = true
+        defer { shutterInFlight = false }
+        try await releaseShutter()
+    }
+
+    /// Canonical media identity: same camera origin, original content path, no display query.
+    nonisolated func canonicalContentLocator(_ locator: String) -> String? {
+        guard !locator.isEmpty, locator == locator.trimmingCharacters(in: .whitespacesAndNewlines),
+              !locator.contains("\\"), !locator.hasPrefix("//"),
+              !locator.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { return nil }
+        guard let raw = URLComponents(string: locator),
+              !raw.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              !raw.percentEncodedPath.lowercased().contains("%2f"),
+              !raw.percentEncodedPath.lowercased().contains("%5c") else { return nil }
+        let absolute: URL?
+        if locator.hasPrefix("/") || locator.hasPrefix("ccapi/") {
+            absolute = URL(string: locator.hasPrefix("/") ? locator : "/" + locator, relativeTo: root)?.absoluteURL
+        } else {
+            absolute = URL(string: locator)
+        }
+        guard let absolute, Self.sameOrigin(absolute, root),
+              let supplied = URLComponents(url: absolute, resolvingAgainstBaseURL: true),
+              supplied.user == nil, supplied.password == nil else { return nil }
+        let encodedPath = supplied.percentEncodedPath.lowercased()
+        guard !encodedPath.contains("%2f"), !encodedPath.contains("%5c") else { return nil }
+        let path = supplied.path
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 5, parts[0].isEmpty, parts[1] == "ccapi",
+              parts[2].hasPrefix("ver"), !parts[2].dropFirst(3).isEmpty,
+              parts[2].dropFirst(3).allSatisfy({ $0.isASCII && $0.isNumber }),
+              parts[3] == "contents", !path.contains("%"),
+              !path.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }),
+              parts.dropFirst().allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              CCAPIParsing.isMediaLocator(path),
+              var canonical = URLComponents(url: root, resolvingAgainstBaseURL: true) else { return nil }
+        canonical.user = nil
+        canonical.password = nil
+        canonical.path = path
+        canonical.query = nil
+        canonical.fragment = nil
+        return canonical.url?.absoluteString
+    }
+
+    func downloadOriginalJPEG(_ locator: String) async throws -> Data {
+        guard let canonical = canonicalContentLocator(locator) else { throw CCAPIError.invalidContentLocator }
+        return try await downloadJPEG(canonical)
+    }
+
+    private func canonicalBatch(_ locators: [String]) -> [String] {
+        var seen = Set<String>()
+        return locators.compactMap { locator in
+            guard let canonical = canonicalContentLocator(locator), seen.insert(canonical).inserted else { return nil }
+            return canonical
         }
     }
 
@@ -142,7 +230,8 @@ actor CCAPIClient {
 
     private func shouldTryAnotherVersion(_ error: CCAPIError) -> Bool {
         switch error {
-        case .cancelled, .unauthorized, .timedOut, .unreachable, .insecureHTTPBlocked, .invalidAddress:
+        case .cancelled, .unauthorized, .timedOut, .unreachable, .insecureHTTPBlocked, .invalidAddress,
+             .eventPollingBusy, .invalidContentLocator, .settingAcceptedUnconfirmed, .settingReadbackMismatch:
             return false
         case .requestFailed(_, _), .notCCAPI, .unexpectedResponse, .noJPEG:
             return true
@@ -151,6 +240,9 @@ actor CCAPIClient {
 
     /// Drains old events, releases the shutter with AF, then downloads a newly reported JPEG.
     func captureJPEG() async throws -> Data {
+        guard !legacyCaptureInProgress, !eventPollInFlight, !shutterInFlight else { throw CCAPIError.eventPollingBusy }
+        legacyCaptureInProgress = true
+        defer { legacyCaptureInProgress = false }
         // Without a successful drain, a queued old JPEG event could be mistaken for this shot.
         _ = try await pollAdded()
         try await releaseShutter()
@@ -165,8 +257,8 @@ actor CCAPIClient {
                 if case .cancelled = error { throw error }
                 added = []
             }
-            if let locator = newest(added.filter(CCAPIParsing.isJPEGLocator)) {
-                return try await downloadJPEG(locator)
+            if let locator = newest(canonicalBatch(added).filter(CCAPIParsing.isJPEGLocator)) {
+                return try await downloadOriginalJPEG(locator)
             }
             try await Task.sleep(for: .milliseconds(450))
         }
@@ -202,25 +294,10 @@ actor CCAPIClient {
 
     private func releaseShutter() async throws {
         let body = try JSONSerialization.data(withJSONObject: ["af": true])
-        var lastError: CCAPIError = .unexpectedResponse
-        for version in versions {
-            do {
-                _ = try await send(
-                    path: "/ccapi/\(version)/shooting/control/shutterbutton",
-                    method: "POST",
-                    body: body,
-                    timeout: 20
-                )
-                return
-            } catch let error as CCAPIError {
-                lastError = error
-                if case .requestFailed(let status, _) = error, status == 404 {
-                    continue
-                }
-                throw error
-            }
-        }
-        throw lastError
+        guard let version = versions.contains("ver100") ? "ver100" : versions.first else { throw CCAPIError.notCCAPI }
+        // Never retry a control POST on another version after an ambiguous outcome.
+        _ = try await send(path: "/ccapi/\(version)/shooting/control/shutterbutton",
+                           method: "POST", body: body, timeout: 20)
     }
 
     private func pollAdded() async throws -> [String] {
@@ -234,14 +311,21 @@ actor CCAPIClient {
                     query: [URLQueryItem(name: "continue", value: "off")],
                     timeout: 6
                 )
-                guard CCAPIParsing.jsonObject(from: result.data) is [String: Any] else {
+                guard let object = CCAPIParsing.jsonObject(from: result.data) as? [String: Any] else {
+                    throw CCAPIError.unexpectedResponse
+                }
+                if object["addedcontents"] == nil, let message = object["message"] {
+                    throw CCAPIError.requestFailed(status: 0, message: message as? String)
+                }
+                if let contents = object["addedcontents"],
+                   !(contents is String) && !(contents is [Any]) && !(contents is [String: Any]) {
                     throw CCAPIError.unexpectedResponse
                 }
                 return CCAPIParsing.addedContents(from: result.data)
             } catch let error as CCAPIError {
                 lastError = error
-                if case .cancelled = error { throw error }
-                if case .unauthorized = error { throw error }
+                if case .requestFailed(let status, _) = error, status == 404 { continue }
+                throw error
             }
         }
         throw lastError
@@ -298,6 +382,7 @@ actor CCAPIClient {
             throw CCAPIError.unreachable
         }
         guard let http = response as? HTTPURLResponse else { throw CCAPIError.unexpectedResponse }
+        guard let responseURL = http.url, Self.sameOrigin(responseURL, root) else { throw CCAPIError.unexpectedResponse }
         if http.statusCode == 401 || http.statusCode == 403 {
             throw CCAPIError.unauthorized
         }
@@ -326,7 +411,8 @@ actor CCAPIClient {
         guard let base, var components = URLComponents(url: base, resolvingAgainstBaseURL: true) else {
             return nil
         }
-        guard components.scheme == "http" || components.scheme == "https" else { return nil }
+        guard let destination = components.url, Self.sameOrigin(destination, root),
+              components.user == nil, components.password == nil else { return nil }
         if !query.isEmpty {
             var items = components.queryItems ?? []
             items.append(contentsOf: query)
@@ -433,7 +519,13 @@ actor CCAPIClient {
         configuration.timeoutIntervalForRequest = 12
         configuration.timeoutIntervalForResource = 60
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CCAPINoRedirects(), delegateQueue: nil)
+    }
+
+    private nonisolated static func sameOrigin(_ left: URL, _ right: URL) -> Bool {
+        func port(_ url: URL) -> Int? { url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80) }
+        return left.scheme?.lowercased() == right.scheme?.lowercased()
+            && left.host?.lowercased() == right.host?.lowercased() && port(left) == port(right)
     }
 
     private static func map(_ error: URLError) -> CCAPIError {
@@ -447,5 +539,13 @@ actor CCAPIClient {
         default:
             return .unreachable
         }
+    }
+}
+
+private final class CCAPINoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

@@ -10,13 +10,15 @@ struct RenderCheck {
         precondition(value(), message)
     }
 
-    static func fixture(width: Int = 240, height: Int = 160, dark: Bool = false, orientation: Int = 1) -> Data {
+    static func fixture(width: Int = 240, height: Int = 160, dark: Bool = false, cold: Bool = false, orientation: Int = 1) -> Data {
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
         for y in 0..<height {
             for x in 0..<width {
                 let offset = (y * width + x) * 4
                 let stripe = (x / max(1, width / 4)) % 4
-                let color: [UInt8] = dark ? [
+                let color: [UInt8] = cold ? [
+                    [75, 110, 195], [65, 125, 205], [80, 130, 200], [90, 140, 215]
+                ][stripe] : dark ? [
                     [24, 20, 22], [34, 27, 30], [45, 38, 40], [58, 50, 53]
                 ][stripe] : [
                     [180, 100, 75], [65, 155, 170], [110, 115, 120], [190, 175, 145]
@@ -31,7 +33,13 @@ struct RenderCheck {
                             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
         let output = NSMutableData()
         let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)!
-        CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+        CGImageDestinationAddImage(destination, image, [
+            kCGImagePropertyOrientation: orientation,
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifExposureBiasValue: 0,
+                kCGImagePropertyExifWhiteBalance: 0
+            ]
+        ] as CFDictionary)
         expect(CGImageDestinationFinalize(destination), "fixture encoding")
         return output as Data
     }
@@ -45,6 +53,9 @@ struct RenderCheck {
     static func main() {
         let original = fixture()
         let unchanged = original
+        let metadata = PhotoMetadataReader.read(original)
+        expect(metadata.exposureBiasStops == 0 && metadata.isAutoWhiteBalance == true, "capture evidence read from real JPEG EXIF")
+        expect(PhotoMetadataReader.read(Data()).exposureBiasStops == nil, "missing metadata is not invented")
         let stats = ImageSampler.stats(from: original)!
         expect((stats.meanSaturation ?? 0) > 0.15, "sampler measures saturation")
         expect((stats.luminanceContrast ?? 0) > 0.02, "sampler measures contrast")
@@ -93,6 +104,7 @@ struct RenderCheck {
             try! dark.write(to: directory.appendingPathComponent("dark-original.jpg"))
             try! rotated.write(to: directory.appendingPathComponent("portrait-original.jpg"))
             try! large.write(to: directory.appendingPathComponent("large-original.jpg"))
+            try! fixture(cold: true).write(to: directory.appendingPathComponent("blue-original.jpg"))
         }
         print("render_check passed: sampled traits, target tones, intent protection, original bytes, orientation, large preview, failure")
     }

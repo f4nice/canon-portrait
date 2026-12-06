@@ -79,6 +79,10 @@ enum CCAPIError: Error, Equatable {
     case unexpectedResponse
     case noJPEG
     case cancelled
+    case eventPollingBusy
+    case invalidContentLocator
+    case settingAcceptedUnconfirmed
+    case settingReadbackMismatch
 
     var userMessage: String {
         switch self {
@@ -91,7 +95,7 @@ enum CCAPIError: Error, Equatable {
         case .insecureHTTPBlocked:
             return "系统拦截了明文 HTTP。请使用相机的局域网地址。"
         case .unauthorized:
-            return "相机拒绝访问。应用里没有内置密码或密钥；如果相机设置了访问密码，请先在相机上关闭。"
+            return "相机拒绝访问。请核对连接与用户认证设置；当前版本尚未支持机身用户认证，不能继续自动控制。"
         case .requestFailed(let status, let message):
             if let friendly = CCAPIParsing.localizedCameraMessage(message) {
                 return friendly
@@ -111,6 +115,14 @@ enum CCAPIError: Error, Equatable {
             return "没有找到可下载的 JPEG。如果相机只保存 RAW，请改成 JPEG 或 RAW+JPEG。"
         case .cancelled:
             return "操作已取消。"
+        case .eventPollingBusy:
+            return "相机事件或拍摄操作仍在进行，请等待当前操作结束。"
+        case .invalidContentLocator:
+            return "照片地址不属于当前相机的原始媒体内容，已拒绝下载。"
+        case .settingAcceptedUnconfirmed:
+            return "设置请求已发出，但生效结果未确认；不会自动重试，请先核对当前参数。"
+        case .settingReadbackMismatch:
+            return "设置请求已提交，但相机读回值与目标不一致；尚未确认生效，请核对当前参数。"
         }
     }
 }

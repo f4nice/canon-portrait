@@ -16,6 +16,7 @@ struct ConnectView: View {
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                         .textContentType(.URL)
+                        .accessibilityIdentifier("camera.address")
                         .submitLabel(.go)
                         .padding(12)
                         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
@@ -49,6 +50,7 @@ struct ConnectView: View {
                         }
                     }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("camera.connect")
                     .controlSize(.large)
                     .disabled(model.phase == .connecting || model.isCapturing)
 
