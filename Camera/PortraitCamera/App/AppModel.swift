@@ -25,7 +25,6 @@ final class AppModel {
     private(set) var suggestion: ExposureSuggestion?
     private(set) var analysisBins: [Int] = []
     private(set) var shootMessage: String?
-    private(set) var isCapturing = false
 
     private(set) var originalImage: UIImage?
     private(set) var styledImages: [StylePreset: UIImage] = [:]
@@ -36,9 +35,16 @@ final class AppModel {
 
     private var client: CCAPIClient?
     private var liveViewTask: Task<Void, Never>?
+    private var liveViewStopTask: Task<Void, Never>?
     private var liveGeneration = 0
-    private var lastLiveViewJPEG: Data?
+    private var recentLiveViewFrame: RecentLiveViewFrame?
+    private var connectionID = UUID()
+    private var photoWorkflow = PhotoWorkflowState()
     private var shootVisible = false
+
+    var isCapturing: Bool { photoWorkflow.operation == .capturing }
+
+    var isProcessingPhoto: Bool { photoWorkflow.isBusy || isRendering }
 
     var isConnected: Bool {
         client != nil && phase == .connected
@@ -49,8 +55,10 @@ final class AppModel {
     }
 
     func connect() async {
-        guard phase != .connecting else { return }
+        guard phase != .connecting, !isCapturing else { return }
         stopLiveView()
+        connectionID = UUID()
+        clearLiveViewAnalysis()
         let previous = client
         client = nil
         phase = .connecting
@@ -85,15 +93,14 @@ final class AppModel {
 
     func disconnect() {
         stopLiveView()
+        connectionID = UUID()
         let previous = client
         client = nil
         phase = .disconnected
         connectionDetail = "已断开。"
         device = CCAPIDevice()
         settings = CameraSettings()
-        liveViewImage = nil
-        liveViewMessage = nil
-        lastLiveViewJPEG = nil
+        clearLiveViewAnalysis()
         Task { await previous?.shutdown() }
     }
 
@@ -110,18 +117,19 @@ final class AppModel {
     }
 
     func capture() async {
-        guard !isCapturing else { return }
+        guard !isProcessingPhoto else { return }
         guard let client, isConnected else {
             shootMessage = "还没有连接相机。可以先从相册导入一张照片，查看闪光建议和自动风格。"
             return
         }
-        isCapturing = true
+        guard photoWorkflow.begin(.capturing) else { return }
+        let captureConnectionID = connectionID
         shootMessage = "正在分析画面并拍摄…"
         liveViewTask?.cancel()
         liveViewTask = nil
         liveGeneration += 1
         defer {
-            isCapturing = false
+            photoWorkflow.finish()
             if shootVisible && tab == .shoot {
                 startLiveViewIfPossible()
             }
@@ -129,14 +137,27 @@ final class AppModel {
 
         await client.waitUntilIdle()
         await client.stopLiveView()
-        if let frame = lastLiveViewJPEG, let stats = await Self.sample(frame) {
-            suggestion = ExposureHeuristics.suggest(from: stats)
+        guard captureConnectionID == connectionID, isConnected else { return }
+        // Refresh the actual camera compensation before adding a relative adjustment.
+        let currentSettings = await client.currentSettings()
+        guard captureConnectionID == connectionID, isConnected else { return }
+        settings = currentSettings
+        var captureSuggestion: ExposureSuggestion?
+        if let frame = recentLiveViewFrame,
+           let jpeg = frame.jpegIfFresh(for: captureConnectionID, at: Date()),
+           let stats = await Self.sample(jpeg),
+           frame.jpegIfFresh(for: captureConnectionID, at: Date()) != nil,
+           captureConnectionID == connectionID {
+            captureSuggestion = ExposureHeuristics.suggest(from: stats)
+            suggestion = captureSuggestion
             analysisBins = stats.bins
         }
 
-        let notes = await applySuggestion(using: client)
+        let notes = await applySuggestion(using: client, suggestion: captureSuggestion, connectionID: captureConnectionID)
+        guard captureConnectionID == connectionID, isConnected else { return }
         do {
             let jpeg = try await client.captureJPEG()
+            guard captureConnectionID == connectionID, isConnected else { return }
             var lines = ["已拍摄并下载 JPEG，同时生成了自动优化图。"]
             lines.append(contentsOf: notes)
             shootMessage = nil
@@ -151,6 +172,14 @@ final class AppModel {
     }
 
     func importItem(_ item: PhotosPickerItem) async {
+        guard photoWorkflow.begin(.importing) else { return }
+        stopLiveView()
+        defer {
+            photoWorkflow.finish()
+            if shootVisible && tab == .shoot {
+                startLiveViewIfPossible()
+            }
+        }
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else {
                 resultMessage = "没有读到这张照片。"
@@ -174,7 +203,8 @@ final class AppModel {
         return styledImages[selectedPreset] ?? originalImage
     }
 
-    private func applySuggestion(using client: CCAPIClient) async -> [String] {
+    private func applySuggestion(using client: CCAPIClient, suggestion: ExposureSuggestion?, connectionID: UUID) async -> [String] {
+        guard connectionID == self.connectionID, isConnected else { return [] }
         guard let suggestion else {
             return ["没有取到取景画面，已按相机当前设置拍摄。"]
         }
@@ -182,24 +212,25 @@ final class AppModel {
         if let exposure = settings.exposure {
             if let value = ExposureHeuristics.exposureValueToApply(
                 current: exposure.value,
-                targetStops: suggestion.compensationStops,
+                deltaStops: suggestion.exposureDeltaStops,
                 ability: exposure.ability
             ) {
                 do {
                     let updated = try await client.writeSetting(exposure, value: value)
+                    guard connectionID == self.connectionID, isConnected else { return notes }
                     settings.exposure = updated
                     notes.append("已把曝光补偿设为 \(updated.value)。")
                 } catch {
                     notes.append("曝光补偿没有写入。\(message(from: error))")
                 }
-            } else if let currentStops = ExposureHeuristics.parseExposureStops(exposure.value),
-                      abs(suggestion.compensationStops - currentStops) >= 0.3 {
+            } else if abs(suggestion.exposureDeltaStops) >= 0.3 {
                 notes.append("建议调整曝光，但相机当前可选值里没有更合适的补偿，已保持 \(exposure.value)。")
             }
-        } else if abs(suggestion.compensationStops) >= 0.3 {
+        } else if abs(suggestion.exposureDeltaStops) >= 0.3 {
             notes.append("相机没有返回曝光补偿，只保留建议。")
         }
 
+        guard connectionID == self.connectionID, isConnected else { return notes }
         if let whiteBalance = settings.whiteBalance,
            let value = ExposureHeuristics.whiteBalanceToApply(
             current: whiteBalance.value,
@@ -208,6 +239,7 @@ final class AppModel {
            ) {
             do {
                 let updated = try await client.writeSetting(whiteBalance, value: value)
+                guard connectionID == self.connectionID, isConnected else { return notes }
                 settings.whiteBalance = updated
                 notes.append("已把白平衡设为 \(CCAPIText.whiteBalance(updated.value))。")
             } catch {
@@ -224,14 +256,8 @@ final class AppModel {
             return
         }
         isRendering = true
-        originalImage = image
-        showingOriginal = false
-        selectedPreset = .optimized
+        defer { isRendering = false }
         let stats = await Self.sample(data)
-        if let stats {
-            suggestion = ExposureHeuristics.suggest(from: stats)
-            analysisBins = stats.bins
-        }
         let rendered = await Task.detached(priority: .userInitiated) {
             StyleRenderer.renderAll(imageData: data, stats: stats)
         }.value
@@ -241,23 +267,33 @@ final class AppModel {
                 images[preset] = styled
             }
         }
+        // The operation gate prevents another import/capture from overtaking this
+        // work. Publish all photo state together after its asynchronous work ends.
+        originalImage = image
         styledImages = images
+        showingOriginal = false
+        selectedPreset = .optimized
+        suggestion = stats.map(ExposureHeuristics.suggest)
+        analysisBins = stats?.bins ?? []
         var text = note
         if images.isEmpty {
             text += "\n风格没有生成，先显示原图。"
         }
         resultMessage = text
-        isRendering = false
         tab = .results
     }
 
     private func startLiveViewIfPossible() {
-        guard isConnected, shootVisible, !isCapturing, liveViewTask == nil else { return }
+        guard isConnected, shootVisible, !isProcessingPhoto, liveViewTask == nil else { return }
         liveGeneration += 1
         let generation = liveGeneration
+        let liveConnectionID = connectionID
+        let pendingStop = liveViewStopTask
         liveViewTask = Task { [weak self] in
             guard let self else { return }
-            await self.runLiveView()
+            await pendingStop?.value
+            guard !Task.isCancelled else { return }
+            await self.runLiveView(connectionID: liveConnectionID)
             if self.liveGeneration == generation {
                 self.liveViewTask = nil
             }
@@ -268,37 +304,54 @@ final class AppModel {
         liveGeneration += 1
         liveViewTask?.cancel()
         liveViewTask = nil
+        recentLiveViewFrame = nil
         guard let client else { return }
-        Task { await client.stopLiveView() }
+        let pendingStop = liveViewStopTask
+        liveViewStopTask = Task {
+            await pendingStop?.value
+            await client.stopLiveView()
+        }
     }
 
-    private func runLiveView() async {
+    private func clearLiveViewAnalysis() {
+        recentLiveViewFrame = nil
+        liveViewImage = nil
+        liveViewMessage = nil
+        suggestion = nil
+        analysisBins = []
+    }
+
+    private func runLiveView(connectionID: UUID) async {
+        guard connectionID == self.connectionID else { return }
         guard let client else { return }
         do {
             try await client.startLiveView()
+            guard connectionID == self.connectionID, !Task.isCancelled else { return }
             liveViewMessage = nil
         } catch CCAPIError.cancelled {
             return
         } catch {
+            guard connectionID == self.connectionID, !Task.isCancelled else { return }
             liveViewMessage = message(from: error)
         }
-        while !Task.isCancelled && shootVisible && !isCapturing && isConnected {
+        while !Task.isCancelled && shootVisible && !isProcessingPhoto && isConnected && connectionID == self.connectionID {
             do {
                 let data = try await client.liveViewFrame()
-                if Task.isCancelled { break }
-                lastLiveViewJPEG = data
+                if Task.isCancelled || connectionID != self.connectionID || isProcessingPhoto { break }
+                recentLiveViewFrame = RecentLiveViewFrame(jpeg: data, connectionID: connectionID, receivedAt: Date())
                 if let image = UIImage(data: data) {
                     liveViewImage = image
                     liveViewMessage = nil
                 }
                 if let stats = await Self.sample(data) {
+                    guard connectionID == self.connectionID, !Task.isCancelled, !isProcessingPhoto else { break }
                     suggestion = ExposureHeuristics.suggest(from: stats)
                     analysisBins = stats.bins
                 }
             } catch CCAPIError.cancelled {
                 break
             } catch {
-                if Task.isCancelled { break }
+                if Task.isCancelled || connectionID != self.connectionID { break }
                 liveViewMessage = message(from: error)
                 try? await Task.sleep(for: .milliseconds(800))
             }

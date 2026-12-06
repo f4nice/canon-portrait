@@ -50,7 +50,7 @@ struct ConnectView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(model.phase == .connecting)
+                    .disabled(model.phase == .connecting || model.isCapturing)
 
                     if let detail = model.connectionDetail {
                         StatusText(text: detail)

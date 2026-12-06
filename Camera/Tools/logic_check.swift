@@ -20,13 +20,16 @@ func run() throws {
 
     let thirds = ["-1", "-2/3", "-1/3", "0", "+1/3", "+2/3", "+1"]
     expect(ExposureHeuristics.nearestExposureValue(targetStops: 0.7, ability: thirds) == "+2/3")
-    expect(ExposureHeuristics.exposureValueToApply(current: "0", targetStops: 0.7, ability: thirds) == "+2/3")
-    expect(ExposureHeuristics.exposureValueToApply(current: "+2/3", targetStops: 0.7, ability: thirds) == nil)
+    expect(ExposureHeuristics.exposureValueToApply(current: "0", deltaStops: 0.7, ability: thirds) == "+2/3")
+    expect(ExposureHeuristics.exposureValueToApply(current: "+2/3", deltaStops: 0.03, ability: thirds) == nil)
 
     let decimals = ["-1.0", "+0.0", "+0.3", "+0.7", "+1.0"]
     expect(ExposureHeuristics.nearestExposureValue(targetStops: 0.4, ability: decimals) == "+0.3")
-    expect(ExposureHeuristics.exposureValueToApply(current: "+0.0", targetStops: 0.4, ability: decimals) == "+0.3")
-    expect(ExposureHeuristics.exposureValueToApply(current: "+0.3", targetStops: 0.4, ability: decimals) == nil)
+    expect(ExposureHeuristics.exposureValueToApply(current: "+0.0", deltaStops: 0.4, ability: decimals) == "+0.3")
+    expect(ExposureHeuristics.exposureValueToApply(current: "+0.3", deltaStops: 0.1, ability: decimals) == nil)
+    expect(ExposureHeuristics.exposureValueToApply(current: "unknown", deltaStops: 0.7, ability: decimals) == nil)
+    expect(ExposureHeuristics.exposureValueToApply(current: "NaN", deltaStops: 0.7, ability: decimals) == nil)
+    expect(ExposureHeuristics.exposureValueToApply(current: "0", deltaStops: .infinity, ability: decimals) == nil)
 
     let versions = CCAPIParsing.versions(
         in: Data(#"{"ver100":[{"url":"/ccapi/ver100/deviceinformation"}],"ver110":[]}"#.utf8)
@@ -93,6 +96,32 @@ func run() throws {
         whiteBalanceSample: RGBSample(red: 0.6, green: 0.6, blue: 0.6)
     )
     expect(ExposureHeuristics.suggest(from: bright).flash == .noFlash)
+
+    // A frame that is already correctly exposed must preserve a nonzero camera compensation.
+    var correctlyExposed = bright
+    correctlyExposed.faceMean = 0.58
+    let noChange = ExposureHeuristics.suggest(from: correctlyExposed).exposureDeltaStops
+    expect(abs(noChange) < 0.0001)
+    expect(ExposureHeuristics.exposureValueToApply(current: "+1", deltaStops: noChange, ability: thirds) == nil)
+    expect(ExposureHeuristics.exposureValueToApply(current: "-1", deltaStops: noChange, ability: thirds) == nil)
+
+    // A still-dim frame at +1 EV needs a higher absolute compensation, not a reset below +1.
+    var stillDim = bright
+    stillDim.mean = 0.40
+    stillDim.faceMean = 0.40
+    let brighten = ExposureHeuristics.suggest(from: stillDim).exposureDeltaStops
+    let extendedThirds = ["-1", "0", "+1", "+1 1/3", "+1 2/3", "+2"]
+    expect(brighten > 0.5 && brighten < 0.6)
+    expect(ExposureHeuristics.exposureValueToApply(current: "+1", deltaStops: brighten, ability: extendedThirds) == "+1 2/3")
+
+    // A dark background must not override a well-lit face, but remains a fallback without a face.
+    var darkBackground = bright
+    darkBackground.mean = 0.25
+    darkBackground.shadowFraction = 0.70
+    expect(ExposureHeuristics.suggest(from: darkBackground).flash == .noFlash)
+    darkBackground.faceMean = nil
+    darkBackground.mean = 0.40
+    expect(ExposureHeuristics.suggest(from: darkBackground).flash == .useFlash)
 
     let warmCast = RGBSample(red: 0.72, green: 0.55, blue: 0.45)
     expect(ExposureHeuristics.whiteBalanceCandidates(for: warmCast).first == "auto")

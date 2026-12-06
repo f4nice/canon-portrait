@@ -57,6 +57,7 @@ struct ImportPhotoButton: View {
             Label("从相册导入", systemImage: "photo")
         }
         .buttonStyle(.bordered)
+        .disabled(model.isProcessingPhoto)
         .onChange(of: item) { _, newValue in
             guard let newValue else { return }
             Task {

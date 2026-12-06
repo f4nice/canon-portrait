@@ -43,7 +43,7 @@ struct ShootView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(!model.isConnected || model.isCapturing)
+                    .disabled(!model.isConnected || model.isProcessingPhoto)
 
                     if !model.isConnected {
                         Text("没有相机时不能按快门。可以从相册导入一张照片，仍然会分析亮度并生成风格。")

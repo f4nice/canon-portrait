@@ -20,7 +20,11 @@ actor CCAPIClient {
     private var frameInFlight = false
 
     static func connect(root: URL) async throws -> CCAPIClient {
-        let session = makeSession()
+        try await connect(root: root, session: makeSession())
+    }
+
+    /// Allows an isolated URLProtocol session in transport checks.
+    static func connect(root: URL, session: URLSession) async throws -> CCAPIClient {
         let versions = try await discoverVersions(session: session, root: root)
         let device = try await fetchDevice(session: session, root: root, versions: versions)
         return CCAPIClient(root: root, versions: versions, session: session, deviceInfo: device)
@@ -145,9 +149,10 @@ actor CCAPIClient {
         }
     }
 
-    /// Drains old events, releases the shutter with AF, then downloads the newest JPEG.
+    /// Drains old events, releases the shutter with AF, then downloads a newly reported JPEG.
     func captureJPEG() async throws -> Data {
-        _ = try? await pollAdded()
+        // Without a successful drain, a queued old JPEG event could be mistaken for this shot.
+        _ = try await pollAdded()
         try await releaseShutter()
         let deadline = Date().addingTimeInterval(12)
         while Date() < deadline {
@@ -164,9 +169,6 @@ actor CCAPIClient {
                 return try await downloadJPEG(locator)
             }
             try await Task.sleep(for: .milliseconds(450))
-        }
-        if let locator = try await newestJPEGLocator() {
-            return try await downloadJPEG(locator)
         }
         throw CCAPIError.noJPEG
     }
@@ -232,6 +234,9 @@ actor CCAPIClient {
                     query: [URLQueryItem(name: "continue", value: "off")],
                     timeout: 6
                 )
+                guard CCAPIParsing.jsonObject(from: result.data) is [String: Any] else {
+                    throw CCAPIError.unexpectedResponse
+                }
                 return CCAPIParsing.addedContents(from: result.data)
             } catch let error as CCAPIError {
                 lastError = error
@@ -242,77 +247,13 @@ actor CCAPIClient {
         throw lastError
     }
 
-    /// Fallback when polling does not report `addedcontents`. Directory listings are capped because CCAPI returns pages of about 100 files.
-    private func newestJPEGLocator() async throws -> String? {
-        for version in versions {
-            var visited = Set<String>()
-            var budget = 10
-            if let found = try await findJPEG(
-                path: "/ccapi/\(version)/contents",
-                depth: 0,
-                visited: &visited,
-                budget: &budget
-            ) {
-                return found
-            }
-        }
-        return nil
-    }
-
-    private func findJPEG(
-        path: String,
-        depth: Int,
-        visited: inout Set<String>,
-        budget: inout Int
-    ) async throws -> String? {
-        if depth > 4 || budget <= 0 { return nil }
-        let key = path.split(separator: "?").first.map(String.init)?.lowercased() ?? path.lowercased()
-        if visited.contains(key) { return nil }
-        visited.insert(key)
-        budget -= 1
-        let query = depth == 0 ? [] : [URLQueryItem(name: "order", value: "desc")]
-        let data: Data
-        do {
-            data = try await send(path: path, method: "GET", body: nil, query: query, timeout: 8).data
-        } catch let error as CCAPIError {
-            if case .unauthorized = error { throw error }
-            if case .cancelled = error { throw error }
-            return nil
-        }
-        let locators = CCAPIParsing.contentLocators(from: data)
-        if let best = newest(locators.filter(CCAPIParsing.isJPEGLocator)) {
-            return best
-        }
-        let directories = locators
-            .filter { !CCAPIParsing.isMediaLocator($0) }
-            .sorted {
-                CCAPIParsing.filename($0).localizedStandardCompare(CCAPIParsing.filename($1)) == .orderedDescending
-            }
-        for directory in directories {
-            if let found = try await findJPEG(path: directory, depth: depth + 1, visited: &visited, budget: &budget) {
-                return found
-            }
-        }
-        return nil
-    }
-
     private func downloadJPEG(_ locator: String) async throws -> Data {
         guard CCAPIParsing.isJPEGLocator(locator) else { throw CCAPIError.noJPEG }
         let direct = try await send(path: locator, method: "GET", body: nil, timeout: 30).data
-        if let jpeg = CCAPIParsing.firstJPEG(in: direct), jpeg.count > 800 {
-            return jpeg
+        guard let original = CCAPIParsing.originalJPEG(in: direct, maxBytes: 128 * 1024 * 1024) else {
+            throw CCAPIError.noJPEG
         }
-        let display = try await send(
-            path: locator,
-            method: "GET",
-            body: nil,
-            query: [URLQueryItem(name: "kind", value: "display")],
-            timeout: 30
-        ).data
-        if let jpeg = CCAPIParsing.firstJPEG(in: display), jpeg.count > 800 {
-            return jpeg
-        }
-        throw CCAPIError.noJPEG
+        return original
     }
 
     private func newest(_ locators: [String]) -> String? {

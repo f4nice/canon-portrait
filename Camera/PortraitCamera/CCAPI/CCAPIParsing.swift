@@ -114,8 +114,8 @@ enum CCAPIParsing {
         return path.split(separator: "/").last.map(String.init) ?? path
     }
 
-    static func firstJPEG(in data: Data) -> Data? {
-        var reader = JPEGFrameReader()
+    static func firstJPEG(in data: Data, maxBytes: Int = 3_000_000) -> Data? {
+        var reader = JPEGFrameReader(maxBytes: maxBytes)
         for byte in data {
             if let frame = reader.append(byte) {
                 return frame
@@ -123,6 +123,15 @@ enum CCAPIParsing {
             if reader.overflowed { return nil }
         }
         return nil
+    }
+
+    /// Original downloads must be the complete file, not a JPEG found inside a wrapper or metadata.
+    static func originalJPEG(in data: Data, maxBytes: Int) -> Data? {
+        guard data.count <= maxBytes, data.starts(with: [0xFF, 0xD8]),
+              let frame = firstJPEG(in: data, maxBytes: maxBytes), frame.count == data.count else {
+            return nil
+        }
+        return data
     }
 
     static func jsonObject(from data: Data) -> Any? {
@@ -207,12 +216,17 @@ struct JPEGFrameReader {
         case scanFF
     }
 
+    private let maxBytes: Int
     private var phase: Phase = .hunt
     private var frame: [UInt8] = []
     private var lengthHigh: UInt8 = 0
     private var skipRemaining = 0
     private var scanAfterSegment = false
     private(set) var overflowed = false
+
+    init(maxBytes: Int = 3_000_000) {
+        self.maxBytes = maxBytes
+    }
 
     mutating func append(_ byte: UInt8) -> Data? {
         if overflowed { return nil }
@@ -223,6 +237,10 @@ struct JPEGFrameReader {
         case .huntFF:
             if byte == 0xD8 {
                 frame = [0xFF, 0xD8]
+                if frame.count > maxBytes {
+                    overflowed = true
+                    return nil
+                }
                 phase = .betweenMarkers
             } else if byte != 0xFF {
                 phase = .hunt
@@ -230,7 +248,7 @@ struct JPEGFrameReader {
             return nil
         default:
             frame.append(byte)
-            if frame.count > 3_000_000 {
+            if frame.count > maxBytes {
                 overflowed = true
                 return nil
             }

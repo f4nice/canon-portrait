@@ -78,7 +78,8 @@ enum FlashAdvice: String, Equatable {
 }
 
 struct ExposureSuggestion: Equatable {
-    var compensationStops: Double
+    /// Adjustment relative to the exposure used for the analyzed frame.
+    var exposureDeltaStops: Double
     var whiteBalanceCandidates: [String]
     var flash: FlashAdvice
     var exposureText: String
@@ -100,7 +101,7 @@ enum ExposureHeuristics {
         stops = min(2, max(-2, stops))
 
         let flash: FlashAdvice
-        if subject < 0.26 || stats.shadowFraction > 0.58 {
+        if subject < 0.26 || (stats.faceMean == nil && stats.shadowFraction > 0.58) {
             flash = .useFlash
         } else if subject < 0.42 || backlit {
             flash = .fill
@@ -118,7 +119,7 @@ enum ExposureHeuristics {
         }
 
         return ExposureSuggestion(
-            compensationStops: stops,
+            exposureDeltaStops: stops,
             whiteBalanceCandidates: whiteBalanceCandidates(for: stats.whiteBalanceSample),
             flash: flash,
             exposureText: exposureText
@@ -178,20 +179,23 @@ enum ExposureHeuristics {
     }
 
     static func nearestExposureValue(targetStops: Double, ability: [String]) -> String? {
+        guard targetStops.isFinite else { return nil }
         let parsed: [(String, Double)] = ability.compactMap { token in
-            guard let stops = parseExposureStops(token) else { return nil }
+            guard let stops = parseExposureStops(token), stops.isFinite else { return nil }
             return (token, stops)
         }
         return parsed.min { abs($0.1 - targetStops) < abs($1.1 - targetStops) }?.0
     }
 
-    /// Returns a camera ability token only when it is closer to the target than the current value.
-    static func exposureValueToApply(current: String, targetStops: Double, ability: [String]) -> String? {
+    /// Converts a frame-relative adjustment to an absolute camera ability token.
+    static func exposureValueToApply(current: String, deltaStops: Double, ability: [String]) -> String? {
+        guard let currentStops = parseExposureStops(current), currentStops.isFinite,
+              deltaStops.isFinite else { return nil }
+        let targetStops = currentStops + deltaStops
         guard let chosen = nearestExposureValue(targetStops: targetStops, ability: ability),
               let chosenStops = parseExposureStops(chosen) else {
             return nil
         }
-        let currentStops = parseExposureStops(current) ?? 0
         if chosen == current { return nil }
         if abs(chosenStops - currentStops) < 0.15 { return nil }
         if abs(chosenStops - targetStops) >= abs(currentStops - targetStops) - 0.05 {
