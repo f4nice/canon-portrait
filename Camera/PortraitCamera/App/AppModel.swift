@@ -98,6 +98,7 @@ final class AppModel {
     private var isTriggeringShutter = false
     private var adjustmentRevision: UInt64 = 0
     private var adjustmentInFlight = false
+    private var automaticEnabledAt: Date? = Date()
 
     var isCapturing: Bool { isTriggeringShutter || appCaptureToken != nil }
 
@@ -192,6 +193,7 @@ final class AppModel {
     func setAutoAdjustEnabled(_ enabled: Bool) {
         guard autoAdjustEnabled != enabled else { return }
         autoAdjustEnabled = enabled
+        automaticEnabledAt = enabled ? Date() : nil
         adjustmentRevision &+= 1
         adjustmentLog = [enabled ? "已开启。只对后续新照片尝试调整下一张设置。" : "已暂停自动调参，仍可接收、分析和预览新照片。"]
         if adjustmentInFlight { adjustmentLog.append("先前已发送的设置请求可能仍会完成，后续请求已停止。") }
@@ -415,6 +417,10 @@ final class AppModel {
                 workerTask?.cancel()
                 followStatus = "跟拍已暂停。收到其他拍摄事件，本次归属不确定，已停止旧照片处理和调参。"
             }
+            if followState.pauseReason != nil {
+                eventReady = false
+                followStatus = "新照片记录达到容量，已停止跟拍和调参。请断开后重新连接。"
+            }
             syncFollowCounts()
             return
         }
@@ -490,6 +496,7 @@ final class AppModel {
 
     private func mayAdjust(_ ticket: FollowPhotoTicket, epoch: UUID, revision: UInt64) -> Bool {
         let age = Date().timeIntervalSince(ticket.receivedAt)
+        guard let enabledAt = automaticEnabledAt, ticket.receivedAt >= enabledAt else { return false }
         return current(ticket, epoch: epoch) && followState.mayAdjust(ticket)
             && autoAdjustEnabled && adjustmentRevision == revision
             && age >= 0 && age <= 15 && !Task.isCancelled
@@ -579,6 +586,7 @@ final class AppModel {
                     // Leaving shooting mode cannot turn an uncertain, already-sent
                     // write into a confirmed failure. Pause even after epoch change.
                     autoAdjustEnabled = false
+                    automaticEnabledAt = nil
                     adjustmentRevision &+= 1
                     adjustmentLog.append(message(from: error))
                     adjustmentLog.append("自动调参已暂停。请核对机身设置后再开启；不会重试刚才的写入。")
