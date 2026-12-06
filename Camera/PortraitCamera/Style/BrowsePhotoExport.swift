@@ -51,10 +51,28 @@ struct BrowsePhotoExport: Sendable {
         }
     }
 
+    private static let directoryPrefix = "YiPhoto-"
+
+    /// Run once on cold launch, before any new share or render can own a directory.
+    static func removeAbandonedFiles() {
+        let manager = FileManager.default
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        guard let entries = try? manager.contentsOfDirectory(at: manager.temporaryDirectory,
+                                                             includingPropertiesForKeys: Array(keys)) else { return }
+        for url in entries {
+            let name = url.lastPathComponent
+            guard name.hasPrefix(directoryPrefix),
+                  UUID(uuidString: String(name.dropFirst(directoryPrefix.count))) != nil,
+                  let values = try? url.resourceValues(forKeys: keys),
+                  values.isDirectory == true, values.isSymbolicLink != true else { continue }
+            try? manager.removeItem(at: url)
+        }
+    }
+
     func prepare() async throws -> ExportedPhoto {
         try Task.checkCancellation()
         let input = try ImageInfo(CGImageSourceCreateWithData(original as CFData, nil))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("YiPhoto-" + UUID().uuidString, isDirectory: true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(Self.directoryPrefix + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         do {
             let url: URL

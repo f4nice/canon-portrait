@@ -5,6 +5,8 @@ struct PortraitCameraApp: App {
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() { BrowsePhotoExport.removeAbandonedFiles() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
