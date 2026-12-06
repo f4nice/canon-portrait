@@ -73,7 +73,7 @@ struct ShotStyleStrip: View {
 
     var body: some View {
         let studio = model.studio
-        if let original = studio.localPreview, !studio.images.isEmpty {
+        if let original = studio.localPreview {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 12) {
                     StudioStyleThumbnail(title: "原图", image: original, isSelected: studio.selectedEngine == nil) {
@@ -95,14 +95,13 @@ struct ShotStyleStrip: View {
                 Text("原图风格接近「\(first.label)」")
                     .font(.footnote).foregroundStyle(StudioTheme.secondaryText)
             }
-        } else if studio.localPreview != nil {
-            if studio.busy {
+            if studio.images.isEmpty && studio.busy {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("正在生成风格预览…")
                 }
                 .font(.footnote).foregroundStyle(StudioTheme.secondaryText)
-            } else {
+            } else if studio.images.isEmpty && studio.enabled && studio.isPaired {
                 Text("当前显示原图，风格预览暂不可用。")
                     .font(.footnote).foregroundStyle(StudioTheme.secondaryText)
             }

@@ -56,7 +56,7 @@ struct ResultsView: View {
                             .padding(.horizontal, -8)
 
                             BrowseStylePicker()
-                            BrowseExportActions()
+                            PhotoExportActions(mode: .browse)
 
                             if let source = model.latestPhotoSource { Text(source).font(.footnote).foregroundStyle(.secondary) }
                             if let message = model.resultMessage { StatusText(text: message) }

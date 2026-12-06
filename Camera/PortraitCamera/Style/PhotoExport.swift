@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-enum BrowseExportError: LocalizedError {
+enum PhotoExportError: LocalizedError {
     case noSelection, invalidImage, wrongDimensions, permission
 
     var errorDescription: String? {
@@ -23,7 +23,7 @@ struct ExportedPhoto: Identifiable {
     func remove() { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 }
 
-struct BrowsePhotoExport: Sendable {
+struct PhotoExport: Sendable {
     enum Look: Sendable {
         case original
         case local(StylePreset, LuminanceStats?)
@@ -33,6 +33,15 @@ struct BrowsePhotoExport: Sendable {
     let original: Data
     let situation: String
     let look: Look
+
+    var cameraFilename: String? = nil
+
+    private func outputURL(in directory: URL, label: String, extension ext: String) -> URL {
+        let stem = cameraFilename.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? ""
+        let safeStem = stem.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }.prefix(80)
+        let name = safeStem.isEmpty ? label : "\(safeStem)-\(label)"
+        return directory.appendingPathComponent(name).appendingPathExtension(ext)
+    }
 
     private struct ImageInfo {
         let width: Int
@@ -44,7 +53,7 @@ struct BrowsePhotoExport: Sendable {
                   let type = UTType(identifier as String),
                   let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let w = props[kCGImagePropertyPixelWidth] as? Int, w > 0,
-                  let h = props[kCGImagePropertyPixelHeight] as? Int, h > 0 else { throw BrowseExportError.invalidImage }
+                  let h = props[kCGImagePropertyPixelHeight] as? Int, h > 0 else { throw PhotoExportError.invalidImage }
             let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
             (width, height) = (5...8).contains(orientation) ? (h, w) : (w, h)
             self.type = type
@@ -78,11 +87,11 @@ struct BrowsePhotoExport: Sendable {
             let url: URL
             switch look {
             case .original:
-                guard let ext = input.type.preferredFilenameExtension else { throw BrowseExportError.invalidImage }
-                url = dir.appendingPathComponent("原图").appendingPathExtension(ext)
+                guard let ext = input.type.preferredFilenameExtension else { throw PhotoExportError.invalidImage }
+                url = outputURL(in: dir, label: "原图", extension: ext)
                 try original.write(to: url)
             case .local(let preset, let stats):
-                url = dir.appendingPathComponent(preset.title).appendingPathExtension("jpg")
+                url = outputURL(in: dir, label: preset.title, extension: "jpg")
                 try StyleRenderer.writeFullSize(original, preset: preset, stats: stats, situation: situation, to: url)
             case .server(let id, let preset, let proxy, let client):
                 let source = dir.appendingPathComponent("source.jpg")
@@ -92,16 +101,16 @@ struct BrowsePhotoExport: Sendable {
                 let bytes = try Data(contentsOf: source, options: .mappedIfSafe)
                 let output = try await client.export(photo: bytes, conditioningJPEG: proxy, engine: id,
                                                      preset: preset, instruction: situation)
-                url = dir.appendingPathComponent(id == "cliptone" ? "CLIPtone.jpg" : "Irodori.jpg")
+                url = outputURL(in: dir, label: id == "cliptone" ? "CLIPtone" : "Irodori", extension: "jpg")
                 try output.write(to: url)
             }
             try Task.checkCancellation()
             let out = try ImageInfo(CGImageSourceCreateWithURL(url as CFURL, nil))
-            guard out.width == input.width, out.height == input.height else { throw BrowseExportError.wrongDimensions }
+            guard out.width == input.width, out.height == input.height else { throw PhotoExportError.wrongDimensions }
             switch look {
             case .original: break
             case .local, .server:
-                guard out.type == .jpeg else { throw BrowseExportError.invalidImage }
+                guard out.type == .jpeg else { throw PhotoExportError.invalidImage }
             }
             return ExportedPhoto(url: url, width: out.width, height: out.height)
         } catch {

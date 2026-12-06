@@ -31,6 +31,16 @@ final class ModelStudio {
     private(set) var localPreview: UIImage?
     private(set) var images: [String: UIImage] = [:]
     private(set) var results: [ModelStyleResult] = []
+    private struct ReceivedPhoto {
+        let original: Data
+        let proxy: Data
+        let filename: String
+        let preset: StylePreset
+        let instruction: String
+    }
+
+    private var receivedPhoto: ReceivedPhoto?
+    private var hasExplicitSelection = false
     private(set) var selectedEngine: String?
     private(set) var message: String?
     private(set) var connectionMessage = "尚未连接风格服务器"
@@ -68,8 +78,21 @@ final class ModelStudio {
             guard localPreview != nil else { return }
         }
         selectedEngine = id
+        hasExplicitSelection = true
     }
 
+
+    func photoExport() throws -> PhotoExport {
+        guard let photo = receivedPhoto, localPreview != nil else { throw PhotoExportError.noSelection }
+        let look: PhotoExport.Look
+        if let engine = selectedEngine {
+            guard images[engine] != nil else { throw PhotoExportError.noSelection }
+            look = .server(id: engine, preset: photo.preset, proxy: photo.proxy, client: try serviceClient())
+        } else {
+            look = .original
+        }
+        return PhotoExport(original: photo.original, situation: photo.instruction, look: look, cameraFilename: photo.filename)
+    }
 
     private func record(_ name: String, _ fields: [String: Any]) {
         guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
@@ -109,6 +132,8 @@ final class ModelStudio {
         job?.cancel()
         job = nil
         timing = nil
+        receivedPhoto = nil
+        hasExplicitSelection = false
         images = [:]
         selectedEngine = nil
         localPreview = nil
@@ -117,10 +142,10 @@ final class ModelStudio {
         busy = false
     }
 
-    func receive(_ jpeg: Data, notice: ContinuousClock.Instant, appTap: ContinuousClock.Instant?,
+    func receive(_ jpeg: Data, filename: String, notice: ContinuousClock.Instant, appTap: ContinuousClock.Instant?,
                  downloaded: ContinuousClock.Instant, goal: PhotoStyleGoal, instruction: String) {
         reset()
-        guard enabled, let profile else { return }
+        let serverProfile = enabled ? profile : nil
         let chart = chartSession
         chartSession = nil
         let shot = ShotPreviewTiming(notice: notice, appTap: appTap, downloaded: downloaded)
@@ -134,7 +159,9 @@ final class ModelStudio {
                 try Task.checkCancellation()
                 guard timing?.id == shot.id else { return }
                 guard let preview = UIImage(data: bytes) else { throw StyleServiceError.invalidResponse }
+                receivedPhoto = ReceivedPhoto(original: jpeg, proxy: bytes, filename: filename, preset: goal.preset, instruction: instruction)
                 localPreview = preview
+                guard let profile = serverProfile else { message = nil; return }
                 if let chart {
                     Task {
                         let mark = await Task.detached(priority: .utility) { ExposureTimingTarget.read(bytes, for: chart) }.value
@@ -157,7 +184,9 @@ final class ModelStudio {
                 let previews = try response.decodedPreviews()
                 results = response.results
                 images = previews
-                selectedEngine = previews["cliptone"] != nil ? "cliptone" : previews["irodori"] != nil ? "irodori" : nil
+                if !hasExplicitSelection {
+                    selectedEngine = ["cliptone", "irodori"].first { previews[$0] != nil }
+                }
                 let count = results.filter { $0.status == "ready" }.count
                 message = "本张照片 · \(count)/3 个引擎完成"
             } catch {

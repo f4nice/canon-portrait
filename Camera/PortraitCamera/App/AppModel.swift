@@ -268,7 +268,7 @@ final class AppModel {
     func setForegroundActive(_ active: Bool) {
         guard foregroundActive != active else { return }
         foregroundActive = active
-        invalidateFollow(reason: active ? "回到前台，重新建立照片基线。" : "后台已暂停接收和调参；回到前台后只处理新照片。")
+        invalidateFollow(reason: active ? "回到前台，重新建立照片基线。" : "后台已暂停接收和调参；回到前台后只处理新照片。", preserveReceivedPhoto: true)
         if active { startEventMonitor(); startLiveViewIfPossible() }
         else { stopLiveView() }
     }
@@ -439,21 +439,21 @@ final class AppModel {
         return displayedResult
     }
 
-    func browseExport() throws -> BrowsePhotoExport {
-        guard let originalData, !isProcessingPhoto, !isApplyingContext else { throw BrowseExportError.noSelection }
-        let look: BrowsePhotoExport.Look
+    func browseExport() throws -> PhotoExport {
+        guard let originalData, !isProcessingPhoto, !isApplyingContext else { throw PhotoExportError.noSelection }
+        let look: PhotoExport.Look
         if showingOriginal {
             look = .original
         } else if let id = selectedBrowseEngine {
             guard browseStyles.images[id] != nil, let proxy = browseStyles.conditioningJPEG else {
-                throw BrowseExportError.noSelection
+                throw PhotoExportError.noSelection
             }
             look = .server(id: id, preset: styleGoal.preset, proxy: proxy, client: try studio.serviceClient())
         } else {
-            guard styledImages[selectedPreset] != nil else { throw BrowseExportError.noSelection }
+            guard styledImages[selectedPreset] != nil else { throw PhotoExportError.noSelection }
             look = .local(selectedPreset, resultStats)
         }
-        return BrowsePhotoExport(original: originalData, situation: appliedSituation, look: look)
+        return PhotoExport(original: originalData, situation: appliedSituation, look: look)
     }
 
     func applyStyleContext() async {
@@ -517,8 +517,8 @@ final class AppModel {
         skippedPhotoCount = followState.skippedCount
     }
 
-    private func invalidateFollow(reason: String) {
-        studio.reset()
+    private func invalidateFollow(reason: String, preserveReceivedPhoto: Bool = false) {
+        if !preserveReceivedPhoto { studio.reset() }
         studio.cancelChart()
         pendingAppTap = nil
         timedAppShot = nil
@@ -704,7 +704,7 @@ final class AppModel {
             let downloaded = ContinuousClock.now
             let tap = timedAppShot.flatMap { $0.sequence == ticket.sequence && $0.tap <= ticket.notice ? $0.tap : nil }
             let isTimingTarget = studio.chartSession != nil
-            studio.receive(jpeg, notice: ticket.notice, appTap: tap, downloaded: downloaded, goal: styleGoal, instruction: appliedSituation)
+            studio.receive(jpeg, filename: CCAPIParsing.filename(ticket.locator), notice: ticket.notice, appTap: tap, downloaded: downloaded, goal: styleGoal, instruction: appliedSituation)
             let metadata = PhotoMetadataReader.read(jpeg)
             let stats = await Self.sample(jpeg)
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }

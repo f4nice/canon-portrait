@@ -38,6 +38,7 @@ struct ShootView: View {
                             if model.studio.chartSession == nil {
                                 ShotStyleStrip()
                             }
+                            PhotoExportActions(mode: .shoot)
                             if model.activeLink == .wifi, model.studio.displayed != nil {
                                 Button("回到实时取景") { model.studio.reset() }
                             }
