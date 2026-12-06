@@ -9,13 +9,25 @@ struct ResultsView: View {
         NavigationStack {
             Group {
                 if model.originalImage == nil && !model.isRendering {
-                    ContentUnavailableView {
-                        Label("还没有照片", systemImage: "photo")
-                    } description: {
-                        Text("拍一张，或从相册导入。没有相机时，导入后仍会自动出图。")
-                    } actions: {
-                        ImportPhotoButton()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            ContentUnavailableView {
+                                Label("还没有照片", systemImage: "photo")
+                            } description: {
+                                Text("拍一张，或从相册导入。没有相机时，导入后仍会自动出图。")
+                            } actions: {
+                                ImportPhotoButton()
+                            }
+
+                            if let message = model.resultMessage {
+                                StatusText(text: message)
+                            }
+
+                            StyleContextCard(source: .original)
+                        }
+                        .padding()
                     }
+                    .scrollDismissesKeyboard(.interactively)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
@@ -23,7 +35,7 @@ struct ResultsView: View {
                                 RoundedRectangle(cornerRadius: 16)
                                     .fill(Color.black.opacity(0.9))
                                 if model.isRendering {
-                                    ProgressView("正在生成优化图…")
+                                    ProgressView("正在生成成片预览…")
                                         .tint(.white)
                                         .foregroundStyle(.white)
                                 } else if let image = model.displayedResult {
@@ -36,6 +48,15 @@ struct ResultsView: View {
                             .frame(maxWidth: .infinity)
                             .aspectRatio(3.0 / 2.0, contentMode: .fit)
                             .clipShape(RoundedRectangle(cornerRadius: 16))
+
+                            if let message = model.resultMessage {
+                                StatusText(text: message)
+                            }
+
+                            ImportPhotoButton()
+
+                            Text("预览风格（不改动已应用目标）")
+                                .font(.subheadline.bold())
 
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
@@ -60,27 +81,28 @@ struct ResultsView: View {
                                             )
                                         }
                                         .buttonStyle(.plain)
+                                        .disabled(model.isProcessingPhoto || model.isApplyingContext)
+                                        .accessibilityLabel("\(preset.title)，预览风格")
+                                        .accessibilityHint("只切换当前预览，不改变目标风格。")
                                     }
                                 }
                             }
 
                             Toggle("查看原图", isOn: $form.showingOriginal)
-                                .disabled(model.originalImage == nil)
+                                .disabled(model.originalImage == nil || model.isProcessingPhoto || model.isApplyingContext)
+                                .accessibilityIdentifier("result.original")
 
-                            AdviceCard(suggestion: model.suggestion, bins: model.analysisBins)
+                            StyleContextCard(source: .original)
 
-                            Text("点「拍摄」或导入后会自动生成优化图。自然人像、暖调、清透是临时预设，等你提供参考网站后再换成真实风格。这里没有手动滑杆。")
+                            AdviceCard(suggestion: model.resultSuggestion, bins: model.resultBins, title: "原片曝光参考（用于下一张）")
+
+                            Text("当前提供自动优化、自然人像、暖调、清透、暗调氛围五种本地预览，拍摄或导入后按已应用目标选中。预览最长边最多 2000 像素；原片保留原尺寸，全尺寸导出尚未提供。")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
-
-                            if let message = model.resultMessage {
-                                StatusText(text: message)
-                            }
-
-                            ImportPhotoButton()
                         }
                         .padding()
                     }
+                    .scrollDismissesKeyboard(.interactively)
                 }
             }
             .navigationTitle("成片")

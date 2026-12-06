@@ -52,6 +52,20 @@ compile_and_run workflow_check \
     Camera/PortraitCamera/App/PhotoWorkflowState.swift \
     Camera/Tools/workflow_check.swift
 
+compile_and_run style_context_check \
+    Camera/PortraitCamera/Analysis/ExposureHeuristics.swift \
+    Camera/PortraitCamera/Analysis/StyleContext.swift \
+    Camera/Tools/style_context_check.swift
+
+if [[ "$(uname -s)" == Darwin ]]; then
+    compile_and_run render_check \
+        Camera/PortraitCamera/Analysis/ExposureHeuristics.swift \
+        Camera/PortraitCamera/Analysis/StyleContext.swift \
+        Camera/PortraitCamera/Analysis/ImageSampler.swift \
+        Camera/PortraitCamera/Style/StyleRenderer.swift \
+        Camera/Tools/render_check.swift
+fi
+
 if [[ "$logic_only" == false ]]; then
     printf '\nBuilding the iOS Simulator app (no signing)\n'
     xcodebuild \

@@ -29,6 +29,8 @@ struct ShootView: View {
 
                     AdviceCard(suggestion: model.suggestion, bins: model.analysisBins)
 
+                    StyleContextCard(source: .liveView)
+
                     if model.isConnected {
                         Text(settingsSummary)
                             .font(.footnote)
@@ -63,6 +65,7 @@ struct ShootView: View {
                 }
                 .padding()
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("拍摄")
             .onAppear { model.shootScreenDidAppear() }
             .onDisappear { model.shootScreenDidDisappear() }

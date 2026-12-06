@@ -33,6 +33,33 @@ final class AppModel {
     private(set) var resultMessage: String?
     private(set) var isRendering = false
 
+    var situationDraft = ""
+    var goalDraft: PhotoStyleGoal = .automatic
+    private(set) var styleGoal: PhotoStyleGoal = .automatic
+    private(set) var appliedSituation = ""
+    private(set) var isApplyingContext = false
+    private var originalData: Data?
+    private var resultStats: LuminanceStats?
+    private var previewStats: LuminanceStats?
+
+    var hasContextChanges: Bool {
+        goalDraft != styleGoal || situationDraft.trimmingCharacters(in: .whitespacesAndNewlines) != appliedSituation
+    }
+
+    var resultStyleAnalysis: PhotoStyleAnalysis {
+        StyleContext.analyze(stats: resultStats, goal: styleGoal, situation: appliedSituation)
+    }
+
+    var previewStyleAnalysis: PhotoStyleAnalysis {
+        StyleContext.analyze(stats: previewStats, goal: styleGoal, situation: appliedSituation).forLiveView
+    }
+
+    var resultSuggestion: ExposureSuggestion? {
+        resultStats.map { StyleContext.captureSuggestion(from: $0, goal: styleGoal, situation: appliedSituation) }
+    }
+
+    var resultBins: [Int] { resultStats?.bins ?? [] }
+
     private var client: CCAPIClient?
     private var liveViewTask: Task<Void, Never>?
     private var liveViewStopTask: Task<Void, Never>?
@@ -148,7 +175,7 @@ final class AppModel {
            let stats = await Self.sample(jpeg),
            frame.jpegIfFresh(for: captureConnectionID, at: Date()) != nil,
            captureConnectionID == connectionID {
-            captureSuggestion = ExposureHeuristics.suggest(from: stats)
+            captureSuggestion = StyleContext.captureSuggestion(from: stats, goal: styleGoal, situation: appliedSituation)
             suggestion = captureSuggestion
             analysisBins = stats.bins
         }
@@ -158,7 +185,7 @@ final class AppModel {
         do {
             let jpeg = try await client.captureJPEG()
             guard captureConnectionID == connectionID, isConnected else { return }
-            var lines = ["已拍摄并下载 JPEG，同时生成了自动优化图。"]
+            var lines = ["已拍摄并下载 JPEG，按目标生成了成片预览。"]
             lines.append(contentsOf: notes)
             shootMessage = nil
             await present(data: jpeg, note: lines.joined(separator: "\n"))
@@ -172,6 +199,7 @@ final class AppModel {
     }
 
     func importItem(_ item: PhotosPickerItem) async {
+        guard !isProcessingPhoto else { return }
         guard photoWorkflow.begin(.importing) else { return }
         stopLiveView()
         defer {
@@ -186,7 +214,7 @@ final class AppModel {
                 tab = .results
                 return
             }
-            await present(data: data, note: "已从相册导入。没有连接相机也会自动生成优化图和临时风格。")
+            await present(data: data, note: "已从相册导入，按目标生成了成片预览。原片分析不会写入相机设置。")
         } catch {
             resultMessage = "导入照片失败。"
             tab = .results
@@ -194,8 +222,50 @@ final class AppModel {
     }
 
     func select(preset: StylePreset) {
+        guard !isProcessingPhoto else { return }
         selectedPreset = preset
         showingOriginal = false
+    }
+
+    func applyStyleContext() async {
+        guard !isProcessingPhoto else { return }
+        let newGoal = goalDraft
+        let newSituation = String(situationDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
+        isApplyingContext = true
+        isRendering = true
+        stopLiveView()
+        defer {
+            isApplyingContext = false
+            isRendering = false
+            if shootVisible && tab == .shoot { startLiveViewIfPossible() }
+        }
+        if let data = originalData {
+            let stats = resultStats
+            let rendered = await Task.detached(priority: .userInitiated) {
+                StyleRenderer.renderAll(imageData: data, stats: stats, situation: newSituation)
+            }.value
+            let images = rendered.compactMapValues { UIImage(data: $0) }
+            guard images[newGoal.preset] != nil else {
+                resultMessage = "目标风格没有生成，已保留上一份成片。请重试或换一张照片。"
+                return
+            }
+            styledImages = images
+            selectedPreset = newGoal.preset
+            showingOriginal = false
+            resultMessage = "已按「\(newGoal.title)」和情况说明从原片重新生成预览。"
+        }
+        styleGoal = newGoal
+        appliedSituation = newSituation
+        situationDraft = newSituation
+        // Keep source-specific analysis: clearing a live frame must not clear the last photo.
+        suggestion = previewStats.map { StyleContext.captureSuggestion(from: $0, goal: newGoal, situation: newSituation) }
+    }
+
+    func resetStyleContext() async {
+        guard !isProcessingPhoto else { return }
+        goalDraft = .automatic
+        situationDraft = ""
+        await applyStyleContext()
     }
 
     var displayedResult: UIImage? {
@@ -258,8 +328,10 @@ final class AppModel {
         isRendering = true
         defer { isRendering = false }
         let stats = await Self.sample(data)
+        let renderSituation = appliedSituation
+        let renderGoal = styleGoal
         let rendered = await Task.detached(priority: .userInitiated) {
-            StyleRenderer.renderAll(imageData: data, stats: stats)
+            StyleRenderer.renderAll(imageData: data, stats: stats, situation: renderSituation)
         }.value
         var images: [StylePreset: UIImage] = [:]
         for (preset, jpeg) in rendered {
@@ -270,14 +342,15 @@ final class AppModel {
         // The operation gate prevents another import/capture from overtaking this
         // work. Publish all photo state together after its asynchronous work ends.
         originalImage = image
+        originalData = data
+        resultStats = stats
         styledImages = images
         showingOriginal = false
-        selectedPreset = .optimized
-        suggestion = stats.map(ExposureHeuristics.suggest)
-        analysisBins = stats?.bins ?? []
+        selectedPreset = renderGoal.preset
         var text = note
-        if images.isEmpty {
-            text += "\n风格没有生成，先显示原图。"
+        if images[renderGoal.preset] == nil {
+            text += "\n目标风格没有生成，先显示原图。"
+            showingOriginal = true
         }
         resultMessage = text
         tab = .results
@@ -305,6 +378,9 @@ final class AppModel {
         liveViewTask?.cancel()
         liveViewTask = nil
         recentLiveViewFrame = nil
+        previewStats = nil
+        suggestion = nil
+        analysisBins = []
         guard let client else { return }
         let pendingStop = liveViewStopTask
         liveViewStopTask = Task {
@@ -314,6 +390,7 @@ final class AppModel {
     }
 
     private func clearLiveViewAnalysis() {
+        previewStats = nil
         recentLiveViewFrame = nil
         liveViewImage = nil
         liveViewMessage = nil
@@ -345,7 +422,8 @@ final class AppModel {
                 }
                 if let stats = await Self.sample(data) {
                     guard connectionID == self.connectionID, !Task.isCancelled, !isProcessingPhoto else { break }
-                    suggestion = ExposureHeuristics.suggest(from: stats)
+                    previewStats = stats
+                    suggestion = StyleContext.captureSuggestion(from: stats, goal: styleGoal, situation: appliedSituation)
                     analysisBins = stats.bins
                 }
             } catch CCAPIError.cancelled {

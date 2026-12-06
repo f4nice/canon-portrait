@@ -30,7 +30,7 @@ enum ImageSampler {
                 height: height,
                 bitsPerComponent: 8,
                 bytesPerRow: bytesPerRow,
-                space: CGColorSpaceCreateDeviceRGB(),
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
             ) else {
                 return false
@@ -56,6 +56,8 @@ enum ImageSampler {
 
         var count = 0
         var luminanceSum = 0.0
+        var luminanceSquaredSum = 0.0
+        var saturationSum = 0.0
         var shadowCount = 0
         var highlightCount = 0
         var bins = [Int](repeating: 0, count: 8)
@@ -81,6 +83,10 @@ enum ImageSampler {
                 let luminance = (0.2126 * red) + (0.7152 * green) + (0.0722 * blue)
                 count += 1
                 luminanceSum += luminance
+                luminanceSquaredSum += luminance * luminance
+                let maximum = max(red, max(green, blue))
+                let minimum = min(red, min(green, blue))
+                saturationSum += maximum > 0.001 ? (maximum - minimum) / maximum : 0
                 redSum += red
                 greenSum += green
                 blueSum += blue
@@ -128,7 +134,9 @@ enum ImageSampler {
             highlightFraction: Double(highlightCount) / Double(count),
             bins: bins,
             faceMean: faceMean,
-            whiteBalanceSample: sample
+            whiteBalanceSample: sample,
+            meanSaturation: saturationSum / Double(count),
+            luminanceContrast: sqrt(max(0, luminanceSquaredSum / Double(count) - pow(luminanceSum / Double(count), 2)))
         )
     }
 

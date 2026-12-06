@@ -4,9 +4,12 @@ import SwiftUI
 struct AdviceCard: View {
     var suggestion: ExposureSuggestion?
     var bins: [Int]
+    var title = "实时取景曝光参考"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
             if let suggestion {
                 Text(suggestion.flash.title)
                     .font(.title2.bold())

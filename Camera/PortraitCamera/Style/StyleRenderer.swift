@@ -7,6 +7,7 @@ enum StylePreset: String, CaseIterable, Identifiable, Sendable {
     case natural
     case warm
     case clean
+    case moody
 
     var id: String { rawValue }
 
@@ -16,6 +17,7 @@ enum StylePreset: String, CaseIterable, Identifiable, Sendable {
         case .natural: return "自然人像"
         case .warm: return "暖调"
         case .clean: return "清透"
+        case .moody: return "暗调氛围"
         }
     }
 
@@ -24,7 +26,7 @@ enum StylePreset: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum StyleRenderer {
-    static func renderAll(imageData: Data, stats: LuminanceStats?) -> [StylePreset: Data] {
+    static func renderAll(imageData: Data, stats: LuminanceStats?, situation: String = "") -> [StylePreset: Data] {
         guard var source = CIImage(data: imageData, options: [.applyOrientationProperty: true]) else {
             return [:]
         }
@@ -40,13 +42,13 @@ enum StyleRenderer {
         let context = CIContext(options: nil)
         var rendered: [StylePreset: Data] = [:]
         for preset in StylePreset.allCases {
-            let graded = apply(grade(for: preset, stats: stats), to: source)
+            let graded = apply(grade(for: preset, stats: stats, situation: situation), to: source)
             let outputExtent = graded.extent.integral
             guard outputExtent.width > 1, outputExtent.height > 1, !outputExtent.isInfinite else { continue }
             let cropped = graded.cropped(to: outputExtent)
             if let data = context.jpegRepresentation(
                 of: cropped,
-                colorSpace: CGColorSpaceCreateDeviceRGB(),
+                colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
                 options: [:]
             ) {
                 rendered[preset] = data
@@ -68,7 +70,25 @@ enum StyleRenderer {
         var blueScale: Double
     }
 
-    private static func grade(for preset: StylePreset, stats: LuminanceStats?) -> Grade {
+    private static func grade(for preset: StylePreset, stats: LuminanceStats?, situation: String) -> Grade {
+        let brief = StyleContext.parseSituation(situation)
+        var grade = baseGrade(for: preset, stats: stats)
+        if brief.preserveDarkMood || preset == .moody {
+            // An intentional low-key picture must not be pulled toward middle gray.
+            grade.exposureEV = min(0, grade.exposureEV)
+            grade.brightness = 0
+            // Contrast around middle gray can crush low-key linear-light values to black.
+            grade.contrast = min(1, grade.contrast)
+            grade.shadow = 0
+        }
+        if brief.preferLowSaturation {
+            grade.saturation = min(grade.saturation, 0.75)
+            grade.vibrance = min(grade.vibrance, 0)
+        }
+        return grade
+    }
+
+    private static func baseGrade(for preset: StylePreset, stats: LuminanceStats?) -> Grade {
         let residual: Double = {
             guard let stats else { return 0 }
             let brightness = stats.faceMean ?? stats.mean
@@ -128,6 +148,19 @@ enum StyleRenderer {
                 redScale: 0.96,
                 blueScale: 1.06
             )
+        case .moody:
+            return Grade(
+                exposureEV: min(0, residual * 0.25),
+                contrast: 1.0,
+                saturation: 0.82,
+                brightness: 0,
+                vibrance: 0,
+                shadow: 0,
+                highlight: 0.80,
+                sharpness: 0.12,
+                redScale: 1.01,
+                blueScale: 1.01
+            )
         }
     }
 
@@ -166,5 +199,17 @@ enum StyleRenderer {
         filter.setValue(image, forKey: kCIInputImageKey)
         configure(filter)
         return filter.outputImage ?? image
+    }
+}
+
+extension PhotoStyleGoal {
+    var preset: StylePreset {
+        switch self {
+        case .automatic: return .optimized
+        case .natural: return .natural
+        case .warm: return .warm
+        case .clean: return .clean
+        case .moody: return .moody
+        }
     }
 }

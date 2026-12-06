@@ -50,6 +50,10 @@ struct LuminanceStats: Equatable, Sendable {
     var faceMean: Double?
     /// Sampled from the frame edges so skin does not look like a white-balance error.
     var whiteBalanceSample: RGBSample
+    /// Mean per-pixel HSV saturation, in 0...1; absent in older samples.
+    var meanSaturation: Double? = nil
+    /// Standard deviation of sampled luminance, in 0...0.5.
+    var luminanceContrast: Double? = nil
 }
 
 enum FlashAdvice: String, Equatable {
