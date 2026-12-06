@@ -1,207 +1,226 @@
 import Foundation
 import ImageIO
 import Observation
-import Security
 import UIKit
+import UniformTypeIdentifiers
+
+struct ShotPreviewTiming {
+    let id = UUID()
+    let notice: ContinuousClock.Instant
+    let appTap: ContinuousClock.Instant?
+    let downloaded: ContinuousClock.Instant
+    var sent: ContinuousClock.Instant?
+    var returned: ContinuousClock.Instant?
+    var localFrame: ContinuousClock.Instant?
+    var serverFrame: ContinuousClock.Instant?
+    var exposureMark: ContinuousClock.Instant?
+
+    static func seconds(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
+        let value = start.duration(to: end).components
+        return Double(value.seconds) + Double(value.attoseconds) / 1e18
+    }
+}
 
 @MainActor @Observable
 final class ModelStudio {
-    var addressDraft = UserDefaults.standard.string(forKey: "style.service.address") ?? "" {
-        didSet { if oldValue != addressDraft { configurationChanged() } }
-    }
-    var tokenDraft = "" {
-        didSet { if oldValue != tokenDraft { configurationChanged() } }
-    }
-    var englishPrompt = "" {
-        didSet { if oldValue != englishPrompt { resetForSourceChange() } }
-    }
-    var strength = 0.7 {
-        didSet { if oldValue != strength { resetForSourceChange() } }
-    }
-    var allowsSending = false
-    private(set) var capabilities: [StyleEngineInfo] = []
-    private(set) var results: [ModelStyleResult] = []
-    private(set) var images: [String: UIImage] = [:]
-    private(set) var referenceImage: UIImage?
-    private(set) var selectedEngine: String?
-    private(set) var isProcessing = false
-    private(set) var isChecking = false
-    private(set) var message: String?
-    @ObservationIgnored private var originalIdentity: ObjectIdentifier?
+    private var profile: StyleDeviceProfile?
     @ObservationIgnored private var job: Task<Void, Never>?
-    @ObservationIgnored private var revision = UUID()
-
-    init() { tokenDraft = Self.readToken() }
-
-    private func configurationChanged() {
-        allowsSending = false
-        capabilities = []
-        resetForSourceChange()
-    }
-
-    func saveConfiguration() throws {
-        _ = try StyleServiceClient(address: addressDraft, token: tokenDraft)
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "com.f4nice.canonportrait.style-service",
-                                    kSecAttrAccount as String: "default"]
-        let token = tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data(token.utf8)] as CFDictionary)
-        if status == errSecItemNotFound {
-            var item = query
-            item[kSecValueData as String] = Data(token.utf8)
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            status = SecItemAdd(item as CFDictionary, nil)
+    @ObservationIgnored private var probe: Task<Void, Never>?
+    private(set) var chartSession: UUID?
+    private(set) var chartMessage: String?
+    private(set) var timing: ShotPreviewTiming?
+    private(set) var localPreview: UIImage?
+    private(set) var images: [String: UIImage] = [:]
+    private(set) var results: [ModelStyleResult] = []
+    private(set) var selectedEngine: String?
+    private(set) var message: String?
+    private(set) var connectionMessage = "尚未连接风格服务器"
+    private(set) var busy = false
+    private(set) var isChecking = false
+    var isPaired: Bool { profile != nil }
+    var enabled = (UserDefaults.standard.object(forKey: "style.camera.follow") as? Bool) ?? true {
+        didSet {
+            UserDefaults.standard.set(enabled, forKey: "style.camera.follow")
+            if !enabled { cancelChart(); reset() }
         }
-        guard status == errSecSuccess else { throw StyleServiceError.unauthorized }
-        UserDefaults.standard.set(addressDraft.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "style.service.address")
-        capabilities = []
-        resetForSourceChange()
     }
 
-    func checkConnection() async {
-        guard !isChecking else { return }
+    init() {
+        do {
+            profile = try StyleDeviceProfile.load()
+            connectionMessage = profile == nil ? "等待测试 Mac 配对" : "设备已配对"
+        } catch { connectionMessage = "读取配对配置失败，请重新打开 App 或重新配对。" }
+    }
+
+    var displayed: UIImage? {
+        if let selectedEngine, let image = images[selectedEngine] { return image }
+        return localPreview
+    }
+
+    func select(_ id: String) {
+        if images[id] != nil { selectedEngine = id }
+    }
+
+
+    private func record(_ name: String, _ fields: [String: Any]) {
+        guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        var payload = fields
+        payload["timestamp"] = ISO8601DateFormatter().string(from: Date())
+        payload["build"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        try? data.write(to: cache.appendingPathComponent(name), options: .atomic)
+    }
+
+    func checkConnection() {
+        guard let profile, !isChecking else { return }
         isChecking = true
-        defer { isChecking = false }
-        do {
-            let client = try StyleServiceClient(address: addressDraft, token: tokenDraft)
-            let result = try await client.capabilities()
-            capabilities = result.engines
-            let ready = result.engines.filter(\.available).count
-            message = "已连接，\(ready)/3 项能力就绪。"
-        } catch {
-            capabilities = []
-            message = error.localizedDescription
-        }
-    }
-
-    func startProcessing(image: UIImage, goal: PhotoStyleGoal, instruction: String) {
-        cancelPending()
-        guard allowsSending else {
-            message = "请先确认将当前照片预览发送到你配置的服务。"
-            return
-        }
-        do {
-            let client = try StyleServiceClient(address: addressDraft, token: tokenDraft)
-            guard let data = Self.previewJPEG(image) else { throw StyleServiceError.invalidResponse }
-            let reference = referenceImage.flatMap(Self.previewJPEG)
-            let current = UUID()
-            revision = current
-            originalIdentity = ObjectIdentifier(image)
-            isProcessing = true
-            message = "正在生成模型预览与风格匹配…"
-            let requestID = current.uuidString
-            let english = englishPrompt
-            let amount = strength
-            job = Task {
-                defer { if revision == current { isProcessing = false; job = nil } }
-                do {
-                    let response = try await client.process(image: data, reference: reference, requestID: requestID,
-                                                            preset: goal.preset.rawValue, instruction: instruction,
-                                                            englishPrompt: english, strength: amount)
-                    try Task.checkCancellation()
-                    guard revision == current else { return }
-                    var rendered: [String: UIImage] = [:]
-                    for result in response.results where result.status == "ready" {
-                        if let encoded = result.imageBase64 {
-                            guard encoded.utf8.count < 12 * 1024 * 1024,
-                                  let bytes = Data(base64Encoded: encoded),
-                                  let image = Self.thumbnail(bytes, maxPixel: 2000) else {
-                                throw StyleServiceError.invalidResponse
-                            }
-                            rendered[result.engine] = image
-                        }
-                    }
-                    results = response.results
-                    images = rendered
-                    selectedEngine = rendered["cliptone"] != nil ? "cliptone" : (rendered["irodori"] != nil ? "irodori" : nil)
-                    let count = response.results.filter { $0.status == "ready" }.count
-                    message = "已完成 \(count)/3 项能力。原片保留，可切换比较。"
-                } catch is CancellationError {
-                    if revision == current { message = "已取消，保留原片与上一份预览。" }
-                } catch {
-                    if revision == current { message = error.localizedDescription }
-                }
+        probe = Task {
+            defer { isChecking = false; probe = nil }
+            do {
+                let capabilities = try await StyleServiceClient(profile: profile).capabilities()
+                record("style-connection.json", ["connected": true, "engines": capabilities.engines.map { ["id": $0.id, "available": $0.available] }])
+                connectionMessage = "服务器已连接 · \(capabilities.engines.filter(\.available).count)/3 个引擎就绪"
+            } catch {
+                record("style-connection.json", ["connected": false, "errorCode": (error as NSError).code])
+                connectionMessage = "风格服务器连接失败：\(error.localizedDescription)"
             }
-        } catch { message = error.localizedDescription }
+        }
     }
 
-    func cancelPending() {
-        revision = UUID()
+    func armChart() {
+        reset()
+        chartSession = UUID()
+    }
+
+    func cancelChart() { chartSession = nil; chartMessage = nil }
+
+    func reset() {
+        chartMessage = nil
         job?.cancel()
         job = nil
-        isProcessing = false
-    }
-
-    func resetForSourceChange() {
-        cancelPending()
-        originalIdentity = nil
-        results = []
+        timing = nil
         images = [:]
         selectedEngine = nil
+        localPreview = nil
+        results = []
         message = nil
+        busy = false
     }
 
-    func select(_ engine: String?) { selectedEngine = engine }
-
-    func output(for original: UIImage?) -> UIImage? {
-        guard isCurrent(original), let selectedEngine else { return nil }
-        return images[selectedEngine]
-    }
-
-    func isCurrent(_ original: UIImage?) -> Bool {
-        guard let original else { return false }
-        return originalIdentity == ObjectIdentifier(original)
-    }
-
-    func setReference(data: Data?) {
-        resetForSourceChange()
-        guard let data else { referenceImage = nil; return }
-        guard data.count < 24 * 1024 * 1024, let image = Self.thumbnail(data, maxPixel: 2000) else {
-            message = "参考图无法读取或过大，请换一张照片。"
-            return
+    func receive(_ jpeg: Data, notice: ContinuousClock.Instant, appTap: ContinuousClock.Instant?,
+                 downloaded: ContinuousClock.Instant, goal: PhotoStyleGoal, instruction: String) {
+        reset()
+        guard enabled, let profile else { return }
+        let chart = chartSession
+        chartSession = nil
+        let shot = ShotPreviewTiming(notice: notice, appTap: appTap, downloaded: downloaded)
+        timing = shot
+        busy = true
+        message = "正在制作手机预览…"
+        job = Task {
+            defer { if timing?.id == shot.id { busy = false; job = nil } }
+            do {
+                let work = Task.detached(priority: .userInitiated) { try Self.previewJPEG(jpeg) }
+                let bytes = try await withTaskCancellationHandler {
+                    try await work.value
+                } onCancel: { work.cancel() }
+                try Task.checkCancellation()
+                guard timing?.id == shot.id else { return }
+                guard let preview = UIImage(data: bytes) else { throw StyleServiceError.invalidResponse }
+                localPreview = preview
+                if let chart {
+                    Task {
+                        let mark = await Task.detached(priority: .utility) { ExposureTimingTarget.read(bytes, for: chart) }.value
+                        guard timing?.id == shot.id else { return }
+                        if let mark, mark <= shot.notice {
+                            timing?.exposureMark = mark
+                            writeTimings()
+                        } else { chartMessage = "未读到本次计时靶，可重新开始并让方码更大、更清晰。" }
+                    }
+                }
+                message = "已收到相机照片，正在生成服务器预览…"
+                let client = try StyleServiceClient(profile: profile)
+                timing?.sent = .now
+                let response = try await client.process(image: bytes, reference: nil, requestID: shot.id.uuidString,
+                                                        preset: goal.preset.rawValue, instruction: instruction,
+                                                        englishPrompt: "", strength: 0.7)
+                try Task.checkCancellation()
+                guard timing?.id == shot.id else { return }
+                timing?.returned = .now
+                var previews: [String: UIImage] = [:]
+                for result in response.results where result.engine != "siglip" && result.status == "ready" {
+                    guard let raw = result.imageBase64, raw.utf8.count < 12 * 1024 * 1024,
+                          let data = Data(base64Encoded: raw),
+                          let source = CGImageSourceCreateWithData(data as CFData, nil),
+                          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                          let width = props[kCGImagePropertyPixelWidth] as? Int,
+                          let height = props[kCGImagePropertyPixelHeight] as? Int,
+                          (1...2000).contains(width), (1...2000).contains(height),
+                          let image = UIImage(data: data) else { throw StyleServiceError.invalidResponse }
+                    previews[result.engine] = image
+                }
+                results = response.results
+                images = previews
+                selectedEngine = previews["cliptone"] != nil ? "cliptone" : previews["irodori"] != nil ? "irodori" : nil
+                let count = results.filter { $0.status == "ready" }.count
+                message = "本张照片 · \(count)/3 个引擎完成"
+            } catch {
+                if timing?.id == shot.id && !Task.isCancelled {
+                    message = "服务器预览未完成：\(error.localizedDescription)"
+                }
+            }
         }
-        referenceImage = image
     }
 
-    private static func previewJPEG(_ image: UIImage) -> Data? {
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let scale = min(1, 1280 / max(size.width, size.height))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let targetSize = CGSize(width: size.width * scale, height: size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-        let output = renderer.image { context in
-            UIColor.black.setFill()
-            context.fill(CGRect(origin: .zero, size: targetSize))
-            image.draw(in: CGRect(origin: .zero, size: CGSize(width: size.width * scale, height: size.height * scale)))
+    func displayedFrame(id: UUID, server: Bool, at tick: ContinuousClock.Instant) {
+        guard timing?.id == id else { return }
+        if server {
+            guard selectedEngine != nil, timing?.serverFrame == nil else { return }
+            timing?.serverFrame = tick
+        } else {
+            guard localPreview != nil, selectedEngine == nil, timing?.localFrame == nil else { return }
+            timing?.localFrame = tick
         }
-        return output.jpegData(compressionQuality: 0.9)
+        writeTimings()
     }
 
-    private static func thumbnail(_ data: Data, maxPixel: Int) -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0, Double(width) * Double(height) <= 100_000_000 else { return nil }
+    private func writeTimings() {
+        if let t = timing {
+            var fields: [String: Any] = ["sample": t.id.uuidString, "origin": "jpeg-notice",
+                                         "downloadSeconds": ShotPreviewTiming.seconds(t.notice, t.downloaded)]
+            if let local = t.localFrame { fields["localFrameSeconds"] = ShotPreviewTiming.seconds(t.notice, local) }
+            if let end = t.serverFrame {
+                fields["serverFrameSeconds"] = ShotPreviewTiming.seconds(t.notice, end)
+                fields["displayedEngine"] = selectedEngine
+                fields["engines"] = results.map { ["id": $0.engine, "status": $0.status] }
+                if let tap = t.appTap { fields["appTapWindowSeconds"] = ShotPreviewTiming.seconds(tap, end) }
+            }
+            if let mark = t.exposureMark {
+                if let local = t.localFrame { fields["chartToLocalSeconds"] = ShotPreviewTiming.seconds(mark, local) }
+                if let end = t.serverFrame { fields["chartToStyleSeconds"] = ShotPreviewTiming.seconds(mark, end) }
+            }
+            if let sent = t.sent, let returned = t.returned { fields["serverRoundTripSeconds"] = ShotPreviewTiming.seconds(sent, returned) }
+            record("style-last-shot.json", fields)
+        }
+    }
+
+    private nonisolated static func previewJPEG(_ data: Data) throws -> Data {
+        try Task.checkCancellation()
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { throw StyleServiceError.invalidResponse }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                     kCGImageSourceCreateThumbnailWithTransform: true,
-                                     kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-                                     kCGImageSourceShouldCacheImmediately: true]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: image)
-    }
-
-    private static func readToken() -> String {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "com.f4nice.canonportrait.style-service",
-                                    kSecAttrAccount as String: "default",
-                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return "" }
-        return String(data: data, encoding: .utf8) ?? ""
+                                         kCGImageSourceCreateThumbnailWithTransform: true,
+                                         kCGImageSourceThumbnailMaxPixelSize: 1280,
+                                         kCGImageSourceShouldCacheImmediately: true]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else {
+            throw StyleServiceError.invalidResponse
+        }
+        try Task.checkCancellation()
+        let output = NSMutableData()
+        guard let dst = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw StyleServiceError.invalidResponse
+        }
+        CGImageDestinationAddImage(dst, cg, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(dst) else { throw StyleServiceError.invalidResponse }
+        return output as Data
     }
 }

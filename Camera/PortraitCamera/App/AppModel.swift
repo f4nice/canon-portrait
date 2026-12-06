@@ -12,6 +12,9 @@ enum AppTab: Hashable {
 @MainActor
 @Observable
 final class AppModel {
+    let studio = ModelStudio()
+    private var pendingAppTap: ContinuousClock.Instant?
+    private var timedAppShot: (sequence: UInt64, tap: ContinuousClock.Instant)?
     var tab: AppTab = .connect {
         didSet {
             guard (oldValue == .shoot) != (tab == .shoot) else { return }
@@ -302,7 +305,7 @@ final class AppModel {
         }
     }
 
-    func capture() async {
+    func capture(tappedAt: ContinuousClock.Instant = .now) async {
         guard !isProcessingPhoto else { return }
         guard let client = photoSource, canUseAppShutter, isConnected, foregroundActive, eventReady else {
             shootMessage = "请先连接相机并等待新照片接收就绪。"
@@ -328,6 +331,7 @@ final class AppModel {
             }
             let token = UUID()
             appCaptureToken = token
+            pendingAppTap = tappedAt
             shootMessage = "正在发送一次快门请求…"
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(25))
@@ -461,6 +465,10 @@ final class AppModel {
     }
 
     private func invalidateFollow(reason: String) {
+        studio.reset()
+        studio.cancelChart()
+        pendingAppTap = nil
+        timedAppShot = nil
         usb?.setReceiving(false)
         if adjustmentInFlight { adjustmentLog.append("先前已发送的设置结果待核对，模式变化后不再发送后续设置。") }
         followEpoch = UUID() // Invalidate before cancelling any asynchronous work.
@@ -520,12 +528,15 @@ final class AppModel {
     }
 
     private func acceptAdded(_ locators: [String], at date: Date) {
+        let observed = ContinuousClock.now
+        let notices = usb?.lastPollNotices ?? [:]
         if !followEnabled && appCaptureToken == nil && !followState.needsBaseline
             && (workerTask != nil || followState.pendingCount > 0) {
             // Preserve a requested App photo across empty/companion polls while
             // following is off. A different new shot makes its identity uncertain.
-            let ignored = followState.enqueue(locators: locators, at: date)
+            let ignored = followState.enqueue(locators: locators, at: date, notices: notices, observed: observed)
             if ignored.didInvalidateAnalysis {
+                studio.reset()
                 followState.resetBaseline()
                 workerTask?.cancel()
                 followStatus = "跟拍已暂停。收到其他拍摄事件，本次归属不确定，已停止旧照片处理和调参。"
@@ -540,7 +551,14 @@ final class AppModel {
         let baseline = followState.needsBaseline || (!followEnabled && appCaptureToken == nil)
         let update = baseline
             ? followState.recordBaseline(locators: locators, at: date)
-            : followState.enqueue(locators: locators, at: date)
+            : followState.enqueue(locators: locators, at: date, notices: notices, observed: observed)
+        if !baseline && update.didInvalidateAnalysis {
+            studio.reset()
+            timedAppShot = nil
+            if !baseline, update.newJPEGCount == 1, !update.autoAdjustSuppressed, appCaptureToken != nil, let tap = pendingAppTap {
+                timedAppShot = (followState.latestSequence, tap)
+            }
+        }
         syncFollowCounts()
         if followState.pauseReason != nil {
             eventReady = false
@@ -569,6 +587,8 @@ final class AppModel {
     }
 
     private func eventFailure(_ error: Error) {
+        studio.reset()
+        timedAppShot = nil
         eventReady = false
         followState.resetBaseline() // Retain seen identities; discard uncertain pending work.
         workerTask?.cancel()
@@ -628,6 +648,10 @@ final class AppModel {
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
             let jpeg = try await client.downloadOriginalJPEG(ticket.locator)
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            let downloaded = ContinuousClock.now
+            let tap = timedAppShot.flatMap { $0.sequence == ticket.sequence && $0.tap <= ticket.notice ? $0.tap : nil }
+            let isTimingTarget = studio.chartSession != nil
+            studio.receive(jpeg, notice: ticket.notice, appTap: tap, downloaded: downloaded, goal: styleGoal, instruction: appliedSituation)
             let metadata = PhotoMetadataReader.read(jpeg)
             let stats = await Self.sample(jpeg)
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
@@ -635,6 +659,10 @@ final class AppModel {
                 valid: { self.current(ticket, epoch: epoch) && !Task.isCancelled })
             guard shown, current(ticket, epoch: epoch), !Task.isCancelled else { return }
             adjustmentLog = [source]
+            if isTimingTarget {
+                followStatus = "已接收计时靶照片，本张仅测预览耗时。"
+                return
+            }
             guard mayAdjust(ticket, epoch: epoch, revision: adjustmentVersion), let stats else {
                 adjustmentLog.append(automaticAdjustmentActive
                     ? "本张只分析与预览：存在更新照片、连拍积压、过期或缺少有效测量，未写相机设置。"

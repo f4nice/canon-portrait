@@ -10,7 +10,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>用于通过 Wi-Fi 连接佳能相机，并使用相机自带的 CCAPI。</string>
+	<string>用于连接佳能相机和已配对的局域网风格服务器，接收新照片并生成预览。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>用于从外接相机读取拍摄的新照片，或从相册选择照片以分析和预览风格。</string>
 </dict>

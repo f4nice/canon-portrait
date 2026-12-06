@@ -20,6 +20,7 @@ struct FollowPhotoTicket: Equatable, Identifiable, Sendable {
     let sequence: UInt64
     let revision: UInt64
     let receivedAt: Date
+    var notice: ContinuousClock.Instant = .now
 
     var id: UInt64 { sequence }
 }
@@ -97,7 +98,7 @@ struct CameraFollowState {
     }
 
     @discardableResult
-    mutating func enqueue(locators: [String], at: Date) -> FollowBatchUpdate {
+    mutating func enqueue(locators: [String], at: Date, notices: [String: ContinuousClock.Instant] = [:], observed: ContinuousClock.Instant = .now) -> FollowBatchUpdate {
         if needsBaseline { return recordBaseline(locators: locators, at: at) }
         let skippedBefore = skippedCount
         let batch = remember(locators, at: at)
@@ -142,7 +143,8 @@ struct CameraFollowState {
                     photoStem: media.stem,
                     sequence: latestSequence,
                     revision: revision,
-                    receivedAt: firstSeenAtByStem[media.stem] ?? at
+                    receivedAt: firstSeenAtByStem[media.stem] ?? at,
+                    notice: notices[media.locator] ?? observed
                 )
                 pending.append(ticket)
                 latestJPEG = ticket

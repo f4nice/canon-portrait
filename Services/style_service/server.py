@@ -105,6 +105,13 @@ def build_engines() -> dict:
 def create_app(engines: dict | None = None, token: str | None = None) -> FastAPI:
     app = FastAPI(title="易摄影风格服务", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None)
     access_token = load_token() if token is None else token
+    bearer_tokens = [access_token] if access_token else []
+    phone_path = os.environ.get("STYLE_PHONE_TOKEN_FILE") if token is None else None
+    if phone_path:
+        phone_token = Path(phone_path).read_text(encoding="utf-8").strip()
+        if not access_token or len(phone_token) < 32:
+            raise RuntimeError("Both server and phone credentials must be configured.")
+        bearer_tokens.append(phone_token)
     registry = engines if engines is not None else build_engines()
     inference_lock = threading.Lock()
 
@@ -125,9 +132,9 @@ def create_app(engines: dict | None = None, token: str | None = None) -> FastAPI
             return JSONResponse({"detail": "Invalid Content-Length"}, status_code=400)
         if length < 0 or length > MAX_BODY_BYTES:
             return JSONResponse({"detail": "Request too large"}, status_code=413)
-        if access_token:
+        if bearer_tokens:
             supplied = request.headers.get("authorization", "")
-            if not hmac.compare_digest(supplied.encode("utf-8"), ("Bearer " + access_token).encode("utf-8")):
+            if not any(hmac.compare_digest(supplied.encode("utf-8"), ("Bearer " + value).encode("utf-8")) for value in bearer_tokens):
                 return JSONResponse({"detail": "需要有效的服务访问令牌。"}, status_code=401)
         elif request.client and request.client.host not in {"127.0.0.1", "::1", "testclient"}:
             return JSONResponse({"detail": "非本机访问需要配置服务令牌。"}, status_code=403)
@@ -220,7 +227,7 @@ def main():
     token = load_token()
     if host not in {"127.0.0.1", "::1", "localhost"} and not token:
         raise SystemExit("Non-loopback binding requires STYLE_API_TOKEN_FILE or STYLE_API_TOKEN.")
-    uvicorn.run(create_app(token=token), host=host, port=int(os.environ.get("STYLE_PORT", "8766")), access_log=False)
+    uvicorn.run(create_app(), host=host, port=int(os.environ.get("STYLE_PORT", "8766")), access_log=False)
 
 
 if __name__ == "__main__":

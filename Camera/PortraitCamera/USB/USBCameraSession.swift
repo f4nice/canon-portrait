@@ -33,6 +33,8 @@ final class USBCameraSession: NSObject, CameraPhotoSource, @preconcurrency ICDev
     private var catalogReady = false
     private var sessionError: Error?
     private var pending: [String] = []
+    private var pendingNotices: [String: ContinuousClock.Instant] = [:]
+    private(set) var lastPollNotices: [String: ContinuousClock.Instant] = [:]
     private var cachedSettings: [PTPProperty: PTPSetting] = [:]
     private var queueOverflow = false
     private var receiving = false
@@ -99,6 +101,8 @@ final class USBCameraSession: NSObject, CameraPhotoSource, @preconcurrency ICDev
 
     func setReceiving(_ enabled: Bool) {
         pending.removeAll()
+        pendingNotices.removeAll()
+        lastPollNotices.removeAll()
         queueOverflow = false
         receiving = enabled
     }
@@ -135,6 +139,8 @@ final class USBCameraSession: NSObject, CameraPhotoSource, @preconcurrency ICDev
             setReceiving(receiving)
             throw USBLinkError.image
         }
+        lastPollNotices = pendingNotices
+        pendingNotices.removeAll(keepingCapacity: true)
         defer { pending.removeAll(keepingCapacity: true) }
         return pending
     }
@@ -250,6 +256,7 @@ final class USBCameraSession: NSObject, CameraPhotoSource, @preconcurrency ICDev
         for case let file as ICCameraFile in items where file.wasAddedAfterContentCatalogCompleted {
             guard let ref = locator(file) else { continue }
             guard pending.count < 512 else { queueOverflow = true; pending.removeAll(); return }
+            if pendingNotices[ref] == nil { pendingNotices[ref] = .now }
             pending.append(ref)
         }
     }

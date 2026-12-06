@@ -1,4 +1,5 @@
 import CryptoKit
+import Security
 import Foundation
 
 struct StyleEngineInfo: Decodable, Identifiable, Sendable {
@@ -60,7 +61,7 @@ enum StyleServiceError: LocalizedError {
     case invalidAddress, redirect, unauthorized, overloaded, invalidResponse, tooLarge, server(Int)
     var errorDescription: String? {
         switch self {
-        case .invalidAddress: return "填写服务地址。外网使用 HTTPS；HTTP 仅支持本机或受信局域网地址，不能包含账号、密码或查询参数。"
+        case .invalidAddress: return "设备的风格服务配置无效，请通过测试 Mac 重新配对。"
         case .redirect: return "服务返回了重定向，请填写最终服务地址后重试。"
         case .unauthorized: return "服务访问令牌无效或尚未设置。"
         case .overloaded: return "服务正在处理另一张照片，请稍后重试。"
@@ -71,47 +72,55 @@ enum StyleServiceError: LocalizedError {
     }
 }
 
-private final class StyleRedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
+private final class StyleTransportDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let host: String
+    let port: Int
+    let certificate: Data
+
+    init(root: URL, certificate: Data) {
+        host = root.host ?? ""
+        port = root.port ?? 443
+        self.certificate = certificate
     }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              space.host.caseInsensitiveCompare(host) == .orderedSame, space.port == port,
+              let trust = space.serverTrust, let anchor = SecCertificateCreateWithData(nil, certificate as CFData),
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first, SecCertificateCopyData(leaf) as Data == certificate,
+              SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
+              SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
 struct StyleServiceClient: Sendable {
     let root: URL
-    let token: String
+    private let profile: StyleDeviceProfile
 
-    init(address: String, token: String) throws {
-        guard let components = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let scheme = components.scheme?.lowercased(), ["https", "http"].contains(scheme),
-              let host = components.host?.lowercased(), !host.isEmpty,
-              components.user == nil, components.password == nil,
-              components.query == nil, components.fragment == nil,
-              components.path.isEmpty || components.path == "/",
-              let url = components.url else { throw StyleServiceError.invalidAddress }
-        if scheme == "http", !Self.isLocal(host) { throw StyleServiceError.invalidAddress }
-        root = url
-        self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !self.token.contains("\r"), !self.token.contains("\n") else { throw StyleServiceError.unauthorized }
-    }
-
-    private static func isLocal(_ host: String) -> Bool {
-        if host == "localhost" || host == "::1" || host.hasSuffix(".local") { return true }
-        let octets = host.split(separator: ".").compactMap { Int($0) }
-        guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else { return false }
-        return octets[0] == 10 || octets[0] == 127 ||
-            (octets[0] == 192 && octets[1] == 168) ||
-            (octets[0] == 172 && (16...31).contains(octets[1]))
+    init(profile: StyleDeviceProfile) throws {
+        guard let root = profile.root else { throw StyleServiceError.invalidAddress }
+        self.root = root
+        self.profile = profile
     }
 
     func capabilities() async throws -> StyleServiceCapabilities {
         let data = try await send(path: "v1/capabilities", body: nil)
         let result = try JSONDecoder().decode(StyleServiceCapabilities.self, from: data)
         guard result.service == "yi-photography-style", result.protocol == 1,
-              Set(result.engines.map(\.id)).isSubset(of: Set(["irodori", "cliptone", "siglip"])) else {
+              result.engines.count == 3, Set(result.engines.map(\.id)) == Set(["irodori", "cliptone", "siglip"]) else {
             throw StyleServiceError.invalidResponse
         }
         return result
@@ -135,7 +144,7 @@ struct StyleServiceClient: Sendable {
         let response = try JSONDecoder().decode(ModelStyleResponse.self, from: data)
         let digest = SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
         guard response.requestID == requestID, response.imageSHA256 == digest,
-              response.results.count <= 3,
+              response.results.count == 3,
               Set(response.results.map(\.engine)).count == response.results.count,
               response.results.allSatisfy({ result in
                   ["irodori", "cliptone", "siglip"].contains(result.engine) &&
@@ -151,15 +160,16 @@ struct StyleServiceClient: Sendable {
         configuration.timeoutIntervalForRequest = 180
         configuration.timeoutIntervalForResource = 240
         configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
-        let session = URLSession(configuration: configuration, delegate: StyleRedirectBlocker(), delegateQueue: nil)
+        let session = URLSession(configuration: configuration, delegate: StyleTransportDelegate(root: root, certificate: profile.certificate), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: root.appendingPathComponent(path))
         request.httpMethod = body == nil ? "GET" : "POST"
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        request.setValue("Bearer \(profile.token)", forHTTPHeaderField: "Authorization")
         // Read the stream with a hard response cap rather than buffering arbitrary bytes.
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw StyleServiceError.invalidResponse }

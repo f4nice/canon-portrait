@@ -108,6 +108,18 @@ class ServerBoundaryTests(unittest.TestCase):
         self.assertEqual(malformed.status_code, 401)
         self.assert_no_inference()
 
+    def test_separate_phone_credential(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            phone = Path(directory) / "phone"
+            phone.write_text("P" * 43)
+            with patch.dict(os.environ, {"STYLE_PHONE_TOKEN_FILE": str(phone)}), patch.object(server, "load_token", return_value=TOKEN):
+                with TestClient(server.create_app(engines=self.engines)) as client:
+                    for value in (TOKEN, "P" * 43):
+                        self.assertEqual(client.get("/v1/capabilities", headers={"Authorization": "Bearer " + value}).status_code, 200)
+                    self.assertEqual(client.get("/v1/capabilities", headers={"Authorization": "Bearer invalid"}).status_code, 401)
+
     def test_tokenless_access_is_loopback_only_and_cli_refuses_external_bind(self):
         app = server.create_app(engines=self.engines, token="")
         with TestClient(app, client=("203.0.113.8", 5050)) as remote:
