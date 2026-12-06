@@ -66,7 +66,10 @@ struct RenderCheck {
         let normalMean = ImageSampler.stats(from: lifted[.optimized]!)!.mean
         let protectedMean = ImageSampler.stats(from: protected[.optimized]!)!.mean
         let moodyMean = ImageSampler.stats(from: lifted[.moody]!)!.mean
+        print("Dark pixels: original=\(darkStats.mean), automatic=\(normalMean), protected=\(protectedMean), moody=\(moodyMean)")
+        expect(normalMean > darkStats.mean, "automatic treatment must lift a dark input rather than crush its details")
         expect(protectedMean < normalMean, "dark intent prevents automatic lifting")
+        expect(abs(protectedMean - darkStats.mean) < 0.035, "dark intent preserves the input brightness")
         expect(moodyMean < normalMean, "moody target has distinct low-key rendering")
         expect(moodyMean > 0.025, "moody rendering retains visible dark details")
         expect((ImageSampler.stats(from: lifted[.moody]!)!.luminanceContrast ?? 0) > 0.01, "moody dark tones remain distinguishable")

@@ -73,6 +73,12 @@ enum StyleRenderer {
     private static func grade(for preset: StylePreset, stats: LuminanceStats?, situation: String) -> Grade {
         let brief = StyleContext.parseSituation(situation)
         var grade = baseGrade(for: preset, stats: stats)
+        if let stats, min(stats.mean, stats.faceMean ?? stats.mean) < 0.42 {
+            // In Core Image's linear working space, contrast above 1 around
+            // middle gray can erase dark tones even after positive exposure.
+            // Keep the exposure lift useful instead of crushing the input first.
+            grade.contrast = min(1, grade.contrast)
+        }
         if brief.preserveDarkMood || preset == .moody {
             // An intentional low-key picture must not be pulled toward middle gray.
             grade.exposureEV = min(0, grade.exposureEV)
