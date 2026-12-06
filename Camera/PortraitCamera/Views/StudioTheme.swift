@@ -239,6 +239,11 @@ struct StudioStyleThumbnail: View {
         self.action = action
     }
 
+    private var thumbnailHeight: CGFloat {
+        guard let size = image?.size, size.width > 0 else { return thumbnailWidth * 0.75 }
+        return thumbnailWidth * min(1, max(0.65, size.height / size.width))
+    }
+
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
@@ -248,13 +253,13 @@ struct StudioStyleThumbnail: View {
                         if let image {
                             Image(uiImage: image)
                                 .resizable()
-                                .scaledToFill()
+                                .scaledToFit()
                         } else {
                             Image(systemName: "camera.aperture")
                                 .foregroundStyle(StudioTheme.secondaryText)
                         }
                     }
-                    .frame(width: thumbnailWidth, height: thumbnailWidth * 0.75)
+                    .frame(width: thumbnailWidth, height: thumbnailHeight)
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay {
