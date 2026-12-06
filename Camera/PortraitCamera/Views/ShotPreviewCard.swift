@@ -67,62 +67,103 @@ struct ShotFrameObserver: UIViewRepresentable {
     static func dismantleUIView(_ view: Marker, coordinator: ()) { view.stop(); view.report = nil }
 }
 
-struct ShotPreviewCard: View {
+/// Every tile comes from the same accepted shot as the large preview.
+struct ShotStyleStrip: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let studio = model.studio
-        StudioCard(title: "服务器风格与计时", systemImage: "timer") {
-            Toggle("相机新照片自动生成服务器预览", isOn: Binding(get: { studio.enabled }, set: { studio.enabled = $0 }))
-                .disabled(!studio.isPaired)
-                .accessibilityIdentifier("studio.follow")
-            HStack {
-                Text(studio.connectionMessage).font(.footnote)
-                Spacer()
-                Button(studio.isChecking ? "连接中…" : "检查连接") { studio.checkConnection() }
-                    .disabled(studio.isChecking || !studio.isPaired || studio.busy)
-                    .accessibilityIdentifier("studio.check")
-            }
-            if studio.chartSession != nil {
-                Button("取消计时靶") { studio.cancelChart() }
-            } else {
-                Button("显示曝光计时靶（测一张）") { studio.armChart() }
-                    .disabled(!model.eventReady || !model.followEnabled || !studio.isPaired || !studio.enabled || studio.busy)
-                    .accessibilityIdentifier("studio.armChart")
-            }
-            if let message = studio.chartMessage { Text(message).font(.footnote) }
-            if let message = studio.message { Text(message).font(.subheadline) }
-            if !studio.images.isEmpty {
-                HStack {
+        if let original = studio.localPreview, !studio.images.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    StudioStyleThumbnail(title: "原图", image: original, isSelected: studio.selectedEngine == nil) {
+                        studio.select(nil)
+                    }
+                    .accessibilityIdentifier("studio.style.original")
                     ForEach(["cliptone", "irodori"], id: \.self) { id in
-                        if studio.images[id] != nil {
-                            Button { studio.select(id) } label: {
-                                Label(id == "cliptone" ? "CLIPtone" : "Irodori",
-                                      systemImage: studio.selectedEngine == id ? "checkmark.circle.fill" : "circle")
-                            }.buttonStyle(.bordered)
+                        if let image = studio.images[id] {
+                            StudioStyleThumbnail(title: id == "cliptone" ? "CLIPtone" : "Irodori",
+                                                 image: image, isSelected: studio.selectedEngine == id) {
+                                studio.select(id)
+                            }
+                            .accessibilityIdentifier("studio.style.\(id)")
                         }
                     }
                 }
             }
             if let first = studio.results.first(where: { $0.engine == "siglip" })?.rankings.first {
-                Text("SigLIP · 原图最接近「\(first.label)」").font(.subheadline)
+                Text("原图风格接近「\(first.label)」")
+                    .font(.footnote).foregroundStyle(StudioTheme.secondaryText)
             }
-            if let t = studio.timing {
-                VStack(alignment: .leading, spacing: 5) {
-                    interval("曝光计时靶 → 本地首帧", t.exposureMark, t.localFrame)
-                    interval("曝光计时靶 → 风格首帧", t.exposureMark, t.serverFrame)
-                    interval("新增 JPEG 通知 → 下载完毕", t.notice, t.downloaded)
-                    interval("通知 → 手机本地首帧", t.notice, t.localFrame)
-                    interval("服务器请求往返", t.sent, t.returned)
-                    interval("通知 → 服务器风格首帧", t.notice, t.serverFrame)
-                    interval("App 快门点击 → 风格首帧（等待期间单张）", t.appTap, t.serverFrame)
+        } else if studio.localPreview != nil {
+            if studio.busy {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在生成风格预览…")
                 }
-                .font(.subheadline.monospacedDigit())
-                .accessibilityIdentifier("studio.timings")
-            }
-            Text("传送最长边 1280 像素的预览和已应用的风格说明。拍摄计时靶可估算曝光到首帧（靶面每 0.1 秒刷新）。机械按键到曝光的延迟需另测。")
                 .font(.footnote).foregroundStyle(StudioTheme.secondaryText)
+            } else {
+                Text("当前显示原图，风格预览暂不可用。")
+                    .font(.footnote).foregroundStyle(StudioTheme.secondaryText)
+            }
         }
+    }
+}
+
+struct ShotPreviewCard: View {
+    @Environment(AppModel.self) private var model
+    @State private var expanded = false
+
+    var body: some View {
+        let studio = model.studio
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle("相机新照片自动生成服务器预览", isOn: Binding(get: { studio.enabled }, set: { studio.enabled = $0 }))
+                    .disabled(!studio.isPaired)
+                    .accessibilityIdentifier("studio.follow")
+                HStack {
+                    Text(studio.connectionMessage).font(.footnote)
+                    Spacer()
+                    Button(studio.isChecking ? "连接中…" : "检查连接") { studio.checkConnection() }
+                        .disabled(studio.isChecking || !studio.isPaired || studio.busy)
+                        .accessibilityIdentifier("studio.check")
+                }
+                if studio.chartSession != nil {
+                    Button("取消计时靶") { studio.cancelChart() }
+                } else {
+                    Button("显示曝光计时靶（测一张）") { studio.armChart() }
+                        .disabled(!model.eventReady || !model.followEnabled || !studio.isPaired || !studio.enabled || studio.busy)
+                        .accessibilityIdentifier("studio.armChart")
+                }
+                if let message = studio.chartMessage { Text(message).font(.footnote) }
+                if let message = studio.message { Text(message).font(.subheadline) }
+                if let t = studio.timing {
+                    VStack(alignment: .leading, spacing: 5) {
+                        interval("曝光计时靶 → 风格首帧", t.exposureMark, t.serverFrame)
+                            .accessibilityIdentifier("studio.chartTime")
+                        interval("收到新 JPEG → 风格首帧", t.notice, t.serverFrame)
+                            .accessibilityIdentifier("studio.shotTime")
+                        interval("曝光计时靶 → 本地首帧", t.exposureMark, t.localFrame)
+                        interval("新增 JPEG 通知 → 下载完毕", t.notice, t.downloaded)
+                        interval("通知 → 手机本地首帧", t.notice, t.localFrame)
+                        interval("服务器请求往返", t.sent, t.returned)
+                        interval("App 快门点击 → 风格首帧（等待期间单张）", t.appTap, t.serverFrame)
+                    }
+                    .font(.subheadline.monospacedDigit())
+                }
+                Text("发送最长边 1280 像素的预览。拍下完整计时靶可估算曝光到首帧的时间，靶面每 0.1 秒刷新。")
+                    .font(.footnote).foregroundStyle(StudioTheme.secondaryText)
+            }
+            .padding(.bottom, 12)
+        } label: {
+            Label("服务器与计时", systemImage: "timer")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(StudioTheme.text)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("studio.details")
+        }
+        .padding(.horizontal, 14)
+        .background(StudioTheme.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 
     @ViewBuilder private func interval(_ title: String, _ start: ContinuousClock.Instant?, _ end: ContinuousClock.Instant?) -> some View {

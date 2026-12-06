@@ -13,6 +13,7 @@ struct ShotPreviewTiming {
     var returned: ContinuousClock.Instant?
     var localFrame: ContinuousClock.Instant?
     var serverFrame: ContinuousClock.Instant?
+    var firstDisplayedEngine: String?
     var exposureMark: ContinuousClock.Instant?
 
     static func seconds(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
@@ -57,8 +58,13 @@ final class ModelStudio {
         return localPreview
     }
 
-    func select(_ id: String) {
-        if images[id] != nil { selectedEngine = id }
+    func select(_ id: String?) {
+        if let id {
+            guard images[id] != nil else { return }
+        } else {
+            guard localPreview != nil else { return }
+        }
+        selectedEngine = id
     }
 
 
@@ -177,9 +183,10 @@ final class ModelStudio {
         guard timing?.id == id else { return }
         if server {
             guard selectedEngine != nil, timing?.serverFrame == nil else { return }
+            timing?.firstDisplayedEngine = selectedEngine
             timing?.serverFrame = tick
         } else {
-            guard localPreview != nil, selectedEngine == nil, timing?.localFrame == nil else { return }
+            guard localPreview != nil, selectedEngine == nil, timing?.localFrame == nil, timing?.serverFrame == nil else { return }
             timing?.localFrame = tick
         }
         writeTimings()
@@ -192,7 +199,7 @@ final class ModelStudio {
             if let local = t.localFrame { fields["localFrameSeconds"] = ShotPreviewTiming.seconds(t.notice, local) }
             if let end = t.serverFrame {
                 fields["serverFrameSeconds"] = ShotPreviewTiming.seconds(t.notice, end)
-                fields["displayedEngine"] = selectedEngine
+                fields["displayedEngine"] = t.firstDisplayedEngine
                 fields["engines"] = results.map { ["id": $0.engine, "status": $0.status] }
                 if let tap = t.appTap { fields["appTapWindowSeconds"] = ShotPreviewTiming.seconds(tap, end) }
             }

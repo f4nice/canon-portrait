@@ -35,8 +35,6 @@ struct ResultsView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            browseModeNotice
-                            if let source = model.latestPhotoSource { Text(source).font(.footnote).foregroundStyle(.secondary) }
                             ZStack {
                                 RoundedRectangle(cornerRadius: 16)
                                     .fill(Color.black.opacity(0.9))
@@ -52,51 +50,36 @@ struct ResultsView: View {
                                 }
                             }
                             .frame(maxWidth: .infinity)
-                            .aspectRatio(3.0 / 2.0, contentMode: .fit)
+                            .aspectRatio(previewAspectRatio, contentMode: .fit)
                             .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .padding(.horizontal, -8)
 
-                            if let message = model.resultMessage {
-                                StatusText(text: message)
-                            }
-
-                            ImportPhotoButton()
-
-                            Text("预览风格（不改动已应用目标）")
-                                .font(.subheadline.bold())
-
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(StylePreset.allCases) { preset in
-                                        Button {
-                                            model.select(preset: preset)
-                                        } label: {
-                                            VStack(spacing: 2) {
-                                                Text(preset.title)
-                                                if preset.isTemporary {
-                                                    Text("临时预设")
-                                                        .font(.caption2)
+                            if !model.isRendering && !model.styledImages.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(alignment: .top, spacing: 12) {
+                                        ForEach(StylePreset.allCases) { preset in
+                                            if let image = model.styledImages[preset] {
+                                                StudioStyleThumbnail(title: preset.title, image: image,
+                                                                     isSelected: model.selectedPreset == preset && !model.showingOriginal) {
+                                                    model.select(preset: preset)
                                                 }
+                                                .accessibilityIdentifier("result.style.\(preset.rawValue)")
+                                                .accessibilityHint("切换当前预览，保留已应用的拍摄目标。")
                                             }
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 8)
-                                            .background(
-                                                model.selectedPreset == preset && !model.showingOriginal
-                                                    ? Color.accentColor.opacity(0.22)
-                                                    : Color.secondary.opacity(0.12),
-                                                in: Capsule()
-                                            )
                                         }
-                                        .buttonStyle(.plain)
-                                        .disabled(model.isProcessingPhoto || model.isApplyingContext)
-                                        .accessibilityLabel("\(preset.title)，预览风格")
-                                        .accessibilityHint("只切换当前预览，不改变目标风格。")
                                     }
                                 }
+                                .disabled(model.isProcessingPhoto || model.isApplyingContext)
                             }
 
                             Toggle("查看原图", isOn: $form.showingOriginal)
                                 .disabled(model.originalImage == nil || model.isProcessingPhoto || model.isApplyingContext)
                                 .accessibilityIdentifier("result.original")
+
+                            if let source = model.latestPhotoSource { Text(source).font(.footnote).foregroundStyle(.secondary) }
+                            if let message = model.resultMessage { StatusText(text: message) }
+                            ImportPhotoButton()
+                            browseModeNotice
 
                             StyleContextCard(source: .original)
 
@@ -131,6 +114,11 @@ struct ResultsView: View {
                 }
             }
         }
+    }
+
+    private var previewAspectRatio: CGFloat {
+        guard let size = model.originalImage?.size, size.height > 0 else { return 3.0 / 2.0 }
+        return max(0.78, size.width / size.height)
     }
 
     private var browseModeNotice: some View {
