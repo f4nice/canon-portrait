@@ -13,6 +13,8 @@ enum AppTab: Hashable {
 @Observable
 final class AppModel {
     let studio = ModelStudio()
+    let browseStyles = BrowsePhotoStyles()
+    private(set) var selectedBrowseEngine: String?
     private var pendingAppTap: ContinuousClock.Instant?
     private var timedAppShot: (sequence: UInt64, tap: ContinuousClock.Instant)?
     var tab: AppTab = .connect {
@@ -375,7 +377,7 @@ final class AppModel {
                 tab = .results
                 return
             }
-            await present(data: data, note: "已从相册导入，按目标生成了成片预览。原片分析不会写入相机设置。")
+            await present(data: data, note: "已从相册导入。", showOriginalFirst: true)
         } catch {
             resultMessage = "导入照片失败。"
             tab = .results
@@ -405,7 +407,36 @@ final class AppModel {
     func select(preset: StylePreset) {
         guard !isProcessingPhoto else { return }
         selectedPreset = preset
+        selectedBrowseEngine = nil
         showingOriginal = false
+    }
+
+    var browseRequestID: UUID? {
+        tab == .results && foregroundActive ? browseStyles.revision : nil
+    }
+
+    func analyzeBrowsePhoto(revision: UUID?) async {
+        guard let revision, revision == browseRequestID, let data = originalData else { return }
+        await browseStyles.analyze(data, revision: revision, client: studio.serviceClient,
+                                   goal: styleGoal, instruction: appliedSituation)
+    }
+
+    func retryBrowseAnalysis() {
+        guard browseStyles.canRetry, originalData != nil else { return }
+        if selectedBrowseEngine != nil { showingOriginal = true }
+        selectedBrowseEngine = nil
+        browseStyles.invalidate()
+    }
+
+    func selectBrowseEngine(_ id: String) {
+        guard browseStyles.images[id] != nil else { return }
+        selectedBrowseEngine = id
+        showingOriginal = false
+    }
+
+    var browseImage: UIImage? {
+        if !showingOriginal, let id = selectedBrowseEngine, let image = browseStyles.images[id] { return image }
+        return displayedResult
     }
 
     func applyStyleContext() async {
@@ -436,8 +467,13 @@ final class AppModel {
             showingOriginal = false
             resultMessage = "已按「\(newGoal.title)」和情况说明从原片重新生成预览。"
         }
+        let requestChanged = styleGoal != newGoal || appliedSituation != newSituation
         styleGoal = newGoal
         appliedSituation = newSituation
+        if originalData != nil {
+            selectedBrowseEngine = nil
+            if requestChanged { browseStyles.invalidate() }
+        }
         situationDraft = newSituation
         // Keep source-specific analysis: clearing a live frame must not clear the last photo.
         suggestion = previewStats.map { StyleContext.captureSuggestion(from: $0, goal: newGoal, situation: newSituation) }
@@ -742,7 +778,7 @@ final class AppModel {
     }
 
     @discardableResult
-    private func present(data: Data, note: String, source: String = "相册导入", openResults: Bool = true, preparedStats: LuminanceStats? = nil, valid: () -> Bool = { true }) async -> Bool {
+    private func present(data: Data, note: String, source: String = "相册导入", openResults: Bool = true, showOriginalFirst: Bool = false, preparedStats: LuminanceStats? = nil, valid: () -> Bool = { true }) async -> Bool {
         guard let image = UIImage(data: data) else {
             if valid() {
                 resultMessage = "照片数据无法打开。"
@@ -750,8 +786,15 @@ final class AppModel {
             }
             return false
         }
+        guard valid() else { return false }
         isRendering = true
         defer { isRendering = false }
+        if showOriginalFirst {
+            bindOriginal(image, data: data, source: source, cameraPhoto: false)
+            resultMessage = nil
+            showingOriginal = true
+            tab = .results
+        }
         let stats: LuminanceStats?
         if let preparedStats { stats = preparedStats }
         else { stats = await Self.sample(data) }
@@ -768,24 +811,28 @@ final class AppModel {
                 images[preset] = styled
             }
         }
-        // The operation gate prevents another import/capture from overtaking this
-        // work. Publish all photo state together after its asynchronous work ends.
-        latestPhotoSource = source
-        resultIsCameraPhoto = !openResults
-        originalImage = image
-        originalData = data
+        if !showOriginalFirst {
+            // Camera-origin data is published only after its ticket is still known to be valid.
+            bindOriginal(image, data: data, source: source, cameraPhoto: !openResults)
+            showingOriginal = images[renderGoal.preset] == nil
+        }
         resultStats = stats
         styledImages = images
-        showingOriginal = false
         selectedPreset = renderGoal.preset
-        var text = note
-        if images[renderGoal.preset] == nil {
-            text += "\n目标风格没有生成，先显示原图。"
-            showingOriginal = true
-        }
-        resultMessage = text
-        if openResults { tab = .results }
+        resultMessage = images[renderGoal.preset] == nil ? note + "\n目标风格没有生成，可查看原图。" : note
+        if openResults && !showOriginalFirst { tab = .results }
         return true
+    }
+
+    private func bindOriginal(_ image: UIImage, data: Data, source: String, cameraPhoto: Bool) {
+        originalImage = image
+        originalData = data
+        latestPhotoSource = source
+        resultIsCameraPhoto = cameraPhoto
+        resultStats = nil
+        styledImages = [:]
+        selectedBrowseEngine = nil
+        browseStyles.invalidate()
     }
 
     private func startLiveViewIfPossible() {

@@ -1,8 +1,6 @@
 import Foundation
-import ImageIO
 import Observation
 import UIKit
-import UniformTypeIdentifiers
 
 struct ShotPreviewTiming {
     let id = UUID()
@@ -56,6 +54,11 @@ final class ModelStudio {
     var displayed: UIImage? {
         if let selectedEngine, let image = images[selectedEngine] { return image }
         return localPreview
+    }
+
+    func serviceClient() throws -> StyleServiceClient {
+        guard let profile else { throw StyleServiceError.invalidAddress }
+        return try StyleServiceClient(profile: profile)
     }
 
     func select(_ id: String?) {
@@ -127,10 +130,7 @@ final class ModelStudio {
         job = Task {
             defer { if timing?.id == shot.id { busy = false; job = nil } }
             do {
-                let work = Task.detached(priority: .userInitiated) { try Self.previewJPEG(jpeg) }
-                let bytes = try await withTaskCancellationHandler {
-                    try await work.value
-                } onCancel: { work.cancel() }
+                let bytes = try await StylePreviewJPEG.make(jpeg)
                 try Task.checkCancellation()
                 guard timing?.id == shot.id else { return }
                 guard let preview = UIImage(data: bytes) else { throw StyleServiceError.invalidResponse }
@@ -154,18 +154,7 @@ final class ModelStudio {
                 try Task.checkCancellation()
                 guard timing?.id == shot.id else { return }
                 timing?.returned = .now
-                var previews: [String: UIImage] = [:]
-                for result in response.results where result.engine != "siglip" && result.status == "ready" {
-                    guard let raw = result.imageBase64, raw.utf8.count < 12 * 1024 * 1024,
-                          let data = Data(base64Encoded: raw),
-                          let source = CGImageSourceCreateWithData(data as CFData, nil),
-                          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                          let width = props[kCGImagePropertyPixelWidth] as? Int,
-                          let height = props[kCGImagePropertyPixelHeight] as? Int,
-                          (1...2000).contains(width), (1...2000).contains(height),
-                          let image = UIImage(data: data) else { throw StyleServiceError.invalidResponse }
-                    previews[result.engine] = image
-                }
+                let previews = try response.decodedPreviews()
                 results = response.results
                 images = previews
                 selectedEngine = previews["cliptone"] != nil ? "cliptone" : previews["irodori"] != nil ? "irodori" : nil
@@ -210,25 +199,5 @@ final class ModelStudio {
             if let sent = t.sent, let returned = t.returned { fields["serverRoundTripSeconds"] = ShotPreviewTiming.seconds(sent, returned) }
             record("style-last-shot.json", fields)
         }
-    }
-
-    private nonisolated static func previewJPEG(_ data: Data) throws -> Data {
-        try Task.checkCancellation()
-        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { throw StyleServiceError.invalidResponse }
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                         kCGImageSourceCreateThumbnailWithTransform: true,
-                                         kCGImageSourceThumbnailMaxPixelSize: 1280,
-                                         kCGImageSourceShouldCacheImmediately: true]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else {
-            throw StyleServiceError.invalidResponse
-        }
-        try Task.checkCancellation()
-        let output = NSMutableData()
-        guard let dst = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw StyleServiceError.invalidResponse
-        }
-        CGImageDestinationAddImage(dst, cg, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-        guard CGImageDestinationFinalize(dst) else { throw StyleServiceError.invalidResponse }
-        return output as Data
     }
 }

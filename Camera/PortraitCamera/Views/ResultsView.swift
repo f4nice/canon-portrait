@@ -8,7 +8,6 @@ struct ResultsView: View {
     @State private var usbListMessage: String?
 
     var body: some View {
-        @Bindable var form = model
         NavigationStack {
             Group {
                 if model.originalImage == nil && !model.isRendering {
@@ -18,7 +17,7 @@ struct ResultsView: View {
                             ContentUnavailableView {
                                 Label("还没有照片", systemImage: "photo")
                             } description: {
-                                Text("拍一张，或从相册导入。没有相机时，导入后仍会自动出图。")
+                                Text("选一张人像，查看原图风格并比较调色效果。预览图会发给你配对的风格服务器。")
                             } actions: {
                                 ImportPhotoButton()
                             }
@@ -38,15 +37,17 @@ struct ResultsView: View {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 16)
                                     .fill(Color.black.opacity(0.9))
-                                if model.isRendering {
-                                    ProgressView("正在生成成片预览…")
-                                        .tint(.white)
-                                        .foregroundStyle(.white)
-                                } else if let image = model.displayedResult {
+                                if let image = model.browseImage {
                                     Image(uiImage: image)
                                         .resizable()
                                         .scaledToFit()
                                         .padding(4)
+                                        .accessibilityLabel("浏览照片")
+                                        .accessibilityIdentifier("browse.preview")
+                                } else if model.isRendering {
+                                    ProgressView("正在载入照片…")
+                                        .tint(.white)
+                                        .foregroundStyle(.white)
                                 }
                             }
                             .frame(maxWidth: .infinity)
@@ -54,27 +55,7 @@ struct ResultsView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 16))
                             .padding(.horizontal, -8)
 
-                            if !model.isRendering && !model.styledImages.isEmpty {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(alignment: .top, spacing: 12) {
-                                        ForEach(StylePreset.allCases) { preset in
-                                            if let image = model.styledImages[preset] {
-                                                StudioStyleThumbnail(title: preset.title, image: image,
-                                                                     isSelected: model.selectedPreset == preset && !model.showingOriginal) {
-                                                    model.select(preset: preset)
-                                                }
-                                                .accessibilityIdentifier("result.style.\(preset.rawValue)")
-                                                .accessibilityHint("切换当前预览，保留已应用的拍摄目标。")
-                                            }
-                                        }
-                                    }
-                                }
-                                .disabled(model.isProcessingPhoto || model.isApplyingContext)
-                            }
-
-                            Toggle("查看原图", isOn: $form.showingOriginal)
-                                .disabled(model.originalImage == nil || model.isProcessingPhoto || model.isApplyingContext)
-                                .accessibilityIdentifier("result.original")
+                            BrowseStylePicker()
 
                             if let source = model.latestPhotoSource { Text(source).font(.footnote).foregroundStyle(.secondary) }
                             if let message = model.resultMessage { StatusText(text: message) }
@@ -85,7 +66,7 @@ struct ResultsView: View {
 
                             AdviceCard(suggestion: model.resultSuggestion, bins: model.resultBins, title: "原片曝光参考（用于下一张）")
 
-                            Text("当前提供自动优化、自然人像、暖调、清透、暗调氛围五种本地预览，拍摄或导入后按已应用目标选中。预览最长边最多 2000 像素；原片保留原尺寸，全尺寸导出尚未提供。")
+                            Text("服务器处理最长边 1280 像素的预览。本地预设最长边 2000 像素，原片保留原尺寸。")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -95,6 +76,9 @@ struct ResultsView: View {
                 }
             }
             .navigationTitle("浏览模式")
+            .task(id: model.browseRequestID) { [revision = model.browseRequestID] in
+                await model.analyzeBrowsePhoto(revision: revision)
+            }
             .sheet(isPresented: $choosingUSBPhoto) {
                 NavigationStack {
                     List(usbPhotos) { photo in
@@ -142,6 +126,69 @@ struct ResultsView: View {
         } catch {
             usbPhotos = []
             usbListMessage = error.localizedDescription
+        }
+    }
+}
+
+
+private struct BrowseStylePicker: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var form = model
+        let analysis = model.browseStyles
+        if let original = model.originalImage {
+            VStack(alignment: .leading, spacing: 8) {
+                if let style = analysis.rankedStyle {
+                    Text("SigLIP · 原图最接近「\(style)」")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("browse.ranking")
+                }
+                if let status = analysis.status {
+                    HStack(spacing: 8) {
+                        if !analysis.canRetry { ProgressView().controlSize(.small) }
+                        Text(status).font(.footnote).foregroundStyle(StudioTheme.secondaryText)
+                        if analysis.canRetry {
+                            Button("重试") { model.retryBrowseAnalysis() }
+                                .accessibilityIdentifier("browse.retry")
+                        }
+                    }
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        StudioStyleThumbnail(title: "原图", image: original, isSelected: model.showingOriginal) {
+                            model.showingOriginal = true
+                        }
+                        .accessibilityIdentifier("browse.style.original")
+                        ForEach(["cliptone", "irodori"], id: \.self) { id in
+                            if let image = analysis.images[id] {
+                                StudioStyleThumbnail(title: id == "cliptone" ? "CLIPtone" : "Irodori", image: image,
+                                                     isSelected: !model.showingOriginal && model.selectedBrowseEngine == id) {
+                                    model.selectBrowseEngine(id)
+                                }
+                                .accessibilityIdentifier("browse.style.\(id)")
+                            }
+                        }
+                        if !model.styledImages.isEmpty { Divider().accessibilityHidden(true) }
+                        ForEach(StylePreset.allCases) { preset in
+                            if let image = model.styledImages[preset] {
+                                StudioStyleThumbnail(title: preset.title, image: image,
+                                                     isSelected: model.selectedBrowseEngine == nil && model.selectedPreset == preset && !model.showingOriginal) {
+                                    model.select(preset: preset)
+                                }
+                                .disabled(model.isProcessingPhoto || model.isApplyingContext)
+                                .accessibilityIdentifier("result.style.\(preset.rawValue)")
+                                .accessibilityHint("切换当前预览，保留已应用的拍摄目标。")
+                            }
+                        }
+                    }
+                }
+
+                Toggle("查看原图", isOn: $form.showingOriginal)
+                    .disabled(model.isProcessingPhoto || model.isApplyingContext)
+                    .accessibilityIdentifier("result.original")
+            }
         }
     }
 }
