@@ -1,0 +1,49 @@
+# 易摄影
+
+易摄影是一款面向佳能 EOS R5 Mark II 的 iPhone 人像拍摄助手。用户用机身快门拍照，App 在前台接收新 JPEG，根据拍摄情况和目标风格分析照片，并在机身允许时调整下一张的曝光补偿或白平衡。闪光灯由摄影者决定，App 给出建议。
+
+## 开发约定
+
+**从 2026-12-06 起，直接在相机服务器的 `/srv/yi-photography` 修改代码、文档和创建提交。** 项目账户为普通用户 `debian`。Windows 用于建立连接和必要的 Git 传输。Mac 负责 Xcode 构建和 iPhone 测试。
+
+开发分支为 `cursor/ios-mvp-f0a4`，对应 [PR #2](https://github.com/f4nice/canon-portrait/pull/2)。开始工作时在服务器运行以下命令核对分支和已有改动。
+
+```sh
+cd /srv/yi-photography
+git status --short --branch
+git fetch origin
+git log --oneline --left-right HEAD...origin/cursor/ios-mvp-f0a4
+```
+
+在服务器检查差异、测试并提交，再将该提交快进同步到 GitHub。若通过已登录的工作站推送，只传递服务器的 Git 提交对象。同步后用 `git ls-remote origin refs/heads/cursor/ios-mvp-f0a4` 核对服务器的完整 HEAD。合并由项目所有者决定。
+
+## 组件
+
+| 路径 | 用途 |
+| --- | --- |
+| `Camera/PortraitCamera.xcodeproj` | 在 Mac 用 Xcode 16 或更高版本打开。App 支持 iOS 17 或更高版本。 |
+| `Camera/PortraitCamera/` | SwiftUI 界面、Wi-Fi CCAPI、USB、照片分析与本地风格预览。 |
+| `Camera/Tools/` | 模拟相机、Swift 回归检查和构建脚本。 |
+| `Services/style_service/` | Python 风格服务、引擎适配器、测试和 CPU 部署配置。[部署说明](Services/style_service/DEPLOY.md) |
+| `Services/style_service/THIRD_PARTY/` | 引擎来源、固定版本和权重许可说明。 |
+
+拍摄模式处理进入模式后收到的新 JPEG。浏览模式可以导入相册照片、对比原片和本地风格预览。离开拍摄模式会停止跟拍和自动调参。
+
+## 风格服务
+
+| 引擎 | 用途 | 实现边界 |
+| --- | --- | --- |
+| Irodori | 可解释的参数调色及参考图整体色彩匹配 | 使用参数管线与有限提示词规则，未加载其训练权重。 |
+| CLIPtone | 根据英文调色提示生成预览 | 适配器权重的商业分发许可仍待确认，目前用于私有原型。 |
+| SigLIP | 将原片和预设的英文风格描述比较并排序 | 输出原始相似度分数。准确率仍需用授权样片验证。 |
+
+仓库保存代码、依赖清单、准备脚本和测试。权重由部署脚本单独准备，原片、令牌和运行环境保存在仓库外。服务的 `/health` 用于检查在线状态，`/v1/capabilities` 返回引擎状态，`/v1/process` 处理实际请求。
+
+## 验证与交接
+
+- 在「Mac App 测试」聊天按项目与完整提交号验证 iOS。在 Mac 的仓库根运行 `bash Camera/Tools/check.sh`。另外记录模拟器交互和 iPhone 连 R5 Mark II 的实机结果。
+- 服务端准备依赖后，在仓库根运行 `python -m unittest discover -s Services/style_service/tests`。准备好固定权重后，运行 `STYLE_SERVER_REAL_TEST=1 python -m unittest Services.style_service.tests.test_server.RealServerIntegrationTests` 验证三引擎处理。
+- 迁移基线为 `a077cfc688aeb7bea3167cfb3785d06243c04c66`。迁入的 70 个项目文件已在服务器逐个通过 SHA-256 校验。
+- VM 104 配置为 4 vCPU、16 GiB 内存和 500 GiB 虚拟磁盘。迁入时 Debian 根文件系统约 39 GiB。
+- 迁入时有深色拍摄界面、服务端三种引擎适配代码和 iOS 服务客户端。浏览页的模型操作入口、服务器的权重和常驻服务当时尚未就绪。
+- 当前阶段为自用 iPhone 测试。全尺寸导出、分享、TestFlight 与 App Store 发布分别验收。

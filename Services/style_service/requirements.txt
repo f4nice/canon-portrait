@@ -1,0 +1,17 @@
+# Install torch/torchvision from the platform-specific official index first.
+torch==2.9.1
+torchvision==0.24.1
+transformers==4.57.3
+huggingface-hub==0.36.0
+tokenizers==0.22.1
+sentencepiece==0.2.1
+protobuf==6.33.1
+Pillow==12.0.0
+safetensors==0.7.0
+numpy==2.3.5
+fastapi==0.121.3
+uvicorn==0.38.0
+pydantic==2.12.4
+httpx==0.28.1
+gdown==5.2.0
+clip @ git+https://github.com/openai/CLIP.git@d05afc436d78f1c48dc0dbf8e5980a9d471f35f6

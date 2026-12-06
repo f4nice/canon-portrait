@@ -17,6 +17,10 @@ struct RootView: View {
                 .tabItem { Label("浏览模式", systemImage: "photo") }
                 .tag(AppTab.results)
         }
+        .tint(StudioTheme.accent)
+        .preferredColorScheme(.dark)
+        .toolbarBackground(StudioTheme.background, for: .tabBar)
+        .toolbarColorScheme(.dark, for: .tabBar)
         .onAppear { model.setForegroundActive(scenePhase == .active) }
         .onChange(of: scenePhase) { _, phase in model.setForegroundActive(phase == .active) }
     }

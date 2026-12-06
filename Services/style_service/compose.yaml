@@ -1,0 +1,89 @@
+name: yi-photography-style
+
+x-image: &style-image
+  image: yi-photography-style:${STYLE_IMAGE_TAG:-local}
+  build:
+    context: ../..
+    dockerfile: Services/style_service/Dockerfile
+    args:
+      VCS_REF: ${STYLE_VCS_REF:-unknown}
+
+x-environment: &runtime-environment
+  STYLE_DEVICE: cpu
+  STYLE_TORCH_THREADS: "4"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  IRODORI_ROOT: /app/.runtime/vendor/irodori
+  CLIPTONE_ROOT: /app/.runtime/vendor/cliptone
+  CLIPTONE_MODEL_ROOT: /app/.runtime/models/cliptone
+  SIGLIP_MODEL_ROOT: /app/.runtime/models/siglip
+  HF_HOME: /tmp/huggingface
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+
+services:
+  style:
+    <<: *style-image
+    init: true
+    user: "10001:10001"
+    environment:
+      <<: *runtime-environment
+      STYLE_LISTEN_HOST: 0.0.0.0
+      STYLE_PORT: "8766"
+      STYLE_API_TOKEN_FILE: /run/secrets/style_api_token
+    ports:
+      - "${STYLE_BIND_ADDRESS:-127.0.0.1}:${STYLE_PORT:-8766}:8766"
+    volumes:
+      - style_runtime:/app/.runtime:ro
+    secrets:
+      - style_api_token
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 4.0
+    mem_limit: 12g
+    pids_limit: 256
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  prepare:
+    <<: *style-image
+    profiles: [setup]
+    user: "10001:10001"
+    environment: *runtime-environment
+    command: [python, -m, Services.style_service.tools.prepare_runtime, --download]
+    volumes:
+      - style_runtime:/app/.runtime
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+
+  verify:
+    <<: *style-image
+    profiles: [setup]
+    user: "10001:10001"
+    environment: *runtime-environment
+    command: [python, -m, Services.style_service.tools.prepare_runtime, --verify-only]
+    volumes:
+      - style_runtime:/app/.runtime:ro
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+
+volumes:
+  style_runtime:
+    name: ${STYLE_RUNTIME_VOLUME:-yi-photography-style-runtime}
+
+secrets:
+  style_api_token:
+    file: ${STYLE_API_TOKEN_FILE:?Set STYLE_API_TOKEN_FILE to a private host token file}

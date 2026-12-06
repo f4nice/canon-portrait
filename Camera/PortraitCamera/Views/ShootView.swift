@@ -3,93 +3,167 @@ import UIKit
 
 struct ShootView: View {
     @Environment(AppModel.self) private var model
+    @State private var showingExposure = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    CameraFollowCard()
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(Color.black)
-                        if let image = model.liveViewImage {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .padding(4)
-                        } else {
-                            Text(model.activeLink == .usb ? "USB 收图模式：在机身取景，拍摄后在这里查看照片。" : model.isConnected
-                                 ? (model.liveViewMessage == nil ? "正在获取实时取景…" : "实时取景暂不可用，仍可接收机身新照片")
-                                 : "连接相机后，这里会显示取景画面")
-                                .foregroundStyle(.white.opacity(0.85))
-                                .multilineTextAlignment(.center)
-                                .padding()
-                        }
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        StudioSectionHeader(title: model.isConnected ? (model.device.productName ?? "相机取景") : "取景工作台",
+                                            subtitle: canvasStatus, systemImage: "viewfinder")
+                        PhotoCanvas(image: canvasImage,
+                                    emptyTitle: emptyCanvasTitle,
+                                    emptyMessage: model.activeLink == .usb
+                                        ? "在机身上取景与拍摄，新照片会在这里显示。"
+                                        : model.isConnected ? "机身拍摄的新 JPEG 仍会在这里接收与处理。"
+                                        : "连接相机后查看现场画面，也可以先导入照片。",
+                                    aspectRatio: canvasAspectRatio,
+                                    imageAccessibilityIdentifier: model.activeLink == .usb && model.resultIsCameraPhoto ? "camera.lastPhoto" : "camera.liveView")
                     }
-                    .frame(maxWidth: .infinity)
-                    .aspectRatio(3.0 / 2.0, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-
-                    AdviceCard(suggestion: model.suggestion, bins: model.analysisBins)
-
-                    if model.resultIsCameraPhoto, let image = model.displayedResult {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(model.latestPhotoSource ?? "最近收到的相机照片")
-                                .font(.headline)
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxHeight: 320)
-                                .accessibilityIdentifier("camera.lastPhoto")
-                            Button("浏览这张照片（暂停跟拍）") { model.tab = .results }
-                                .buttonStyle(.bordered)
-                                .accessibilityIdentifier("camera.browseLastPhoto")
-                            if let message = model.resultMessage { StatusText(text: message) }
-                        }
-                    }
-
-                    StyleContextCard(source: model.resultIsCameraPhoto ? .original : .liveView)
 
                     if model.isConnected {
                         Text(settingsSummary)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(StudioTheme.secondaryText)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 2)
                     }
 
-                    Button {
-                        Task { await model.capture() }
-                    } label: {
-                        Text(model.isCapturing ? "等待相机新照片…" : "App 快门")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(!model.canUseAppShutter || !model.eventReady || model.isProcessingPhoto)
-                    .accessibilityIdentifier("camera.shutter")
-
-                    if !model.isConnected {
-                        Text("没有相机时不能按快门。可以从相册导入一张照片，仍然会分析亮度并生成风格。")
+                    shutterButton
+                    if model.activeLink == .usb && !model.canUseAppShutter {
+                        Text("USB 可接收机身新照片。要使用 App 快门，请在连接页检查 USB 快门与调参能力。")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(StudioTheme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    if let message = model.shootMessage { StatusText(text: message) }
+                    if let message = model.liveViewMessage { StatusText(text: message) }
+                    if !model.isConnected {
+                        Text("没有相机时不能按快门。导入照片也能分析画面并生成风格预览。")
+                            .font(.footnote)
+                            .foregroundStyle(StudioTheme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     ImportPhotoButton()
                         .disabled(model.isCapturing)
 
-                    if let message = model.liveViewMessage {
-                        StatusText(text: message)
+                    if model.resultIsCameraPhoto, let image = model.displayedResult {
+                        StudioCard(title: "最近收到的照片", systemImage: "photo.on.rectangle") {
+                            Text(model.latestPhotoSource ?? "相机新增照片")
+                                .font(.subheadline)
+                                .foregroundStyle(StudioTheme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if model.activeLink != .usb {
+                                PhotoCanvas(image: image,
+                                            aspectRatio: image.size.width / max(image.size.height, 1),
+                                            imageAccessibilityIdentifier: "camera.lastPhoto")
+                            }
+                            Button {
+                                model.tab = .results
+                            } label: {
+                                Label("浏览这张照片（暂停跟拍）", systemImage: "arrow.up.right")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(StudioSecondaryButtonStyle())
+                            .accessibilityIdentifier("camera.browseLastPhoto")
+                            if let message = model.resultMessage { StatusText(text: message) }
+                        }
                     }
-                    if let message = model.shootMessage {
-                        StatusText(text: message)
+
+                    CameraFollowCard()
+                    StyleContextCard(source: model.resultIsCameraPhoto ? .original : .liveView)
+
+                    DisclosureGroup(isExpanded: $showingExposure) {
+                        AdviceCard(suggestion: model.suggestion, bins: model.analysisBins)
+                            .padding(.top, 10)
+                    } label: {
+                        Label("实时取景曝光参考", systemImage: "chart.bar.xaxis")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(StudioTheme.text)
+                            .frame(minHeight: 44, alignment: .leading)
                     }
+                    .accessibilityIdentifier("camera.exposureReference")
+                    .padding(.horizontal, 2)
                 }
-                .padding()
+                .frame(maxWidth: StudioTheme.contentMaxWidth)
+                .padding(16)
+                .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .background(StudioTheme.background.ignoresSafeArea())
             .navigationTitle("拍摄模式")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(StudioTheme.background, for: .navigationBar)
             .onAppear { model.shootScreenDidAppear() }
             .onDisappear { model.shootScreenDidDisappear() }
         }
+    }
+
+    private var shutterButton: some View {
+        Button {
+            Task { await model.capture() }
+        } label: {
+            HStack(spacing: 16) {
+                ZStack {
+                    Circle().strokeBorder(StudioTheme.accent, lineWidth: 2)
+                    Circle().fill(StudioTheme.text).padding(6)
+                    if model.isCapturing {
+                        ProgressView().tint(.black)
+                    }
+                }
+                .frame(width: 62, height: 62)
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.isCapturing ? "等待相机新照片…" : "App 快门")
+                        .font(.headline)
+                    Text(model.isCapturing ? "相机新增 JPEG 到达后显示" : "发送一次快门请求")
+                        .font(.footnote)
+                        .foregroundStyle(StudioTheme.secondaryText)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(StudioSecondaryButtonStyle())
+        .controlSize(.large)
+        .disabled(!model.canUseAppShutter || !model.eventReady || model.isProcessingPhoto)
+        .accessibilityIdentifier("camera.shutter")
+    }
+
+    private var canvasImage: UIImage? {
+        if model.activeLink == .usb { return model.resultIsCameraPhoto ? model.displayedResult : nil }
+        return model.liveViewImage
+    }
+
+    private var canvasAspectRatio: CGFloat {
+        if model.activeLink == .usb, let image = canvasImage {
+            return image.size.width / max(image.size.height, 1)
+        }
+        return 3.0 / 2.0
+    }
+
+    private var canvasStatus: String {
+        if model.activeLink == .usb {
+            if model.isProcessingPhoto { return "USB 收图 · 正在处理新照片" }
+            return canvasImage == nil ? "USB 收图 · 请在机身上取景" : "USB · 最近已完成的相机照片"
+        }
+        if !model.isConnected { return "尚未连接 · 可从相册开始" }
+        if model.isProcessingPhoto { return "正在处理照片 · 取景画面暂停更新" }
+        if model.liveViewImage != nil && model.liveViewMessage == nil { return "实时取景 · 拍摄模式" }
+        return model.eventReady ? "已连接 · 等待取景画面" : "已连接 · 正在建立新照片基线"
+    }
+
+    private var emptyCanvasTitle: String {
+        if model.activeLink == .usb { return "USB 收图模式" }
+        if !model.isConnected { return "等待相机画面" }
+        if model.liveViewMessage != nil { return "实时取景暂不可用" }
+        if model.isProcessingPhoto { return "正在处理照片" }
+        return "正在获取实时取景…"
     }
 
     private var settingsSummary: String {
@@ -101,7 +175,7 @@ struct ShootView: View {
             labeled("白平衡", model.settings.whiteBalance)
         ].compactMap { $0 }
         if parts.isEmpty { return "还没有读到相机的曝光设置。" }
-        return parts.joined(separator: "  ")
+        return parts.joined(separator: "  ·  ")
     }
 
     private func labeled(_ title: String, _ setting: CCAPISetting?) -> String? {

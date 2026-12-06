@@ -2,128 +2,205 @@ import SwiftUI
 
 struct ConnectView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showingConnectionHelp = false
 
     var body: some View {
         @Bindable var form = model
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Picker("连接方式", selection: $form.preferredLink) {
-                        ForEach(CameraLink.allCases) { link in Text(link.rawValue).tag(link) }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("camera.transport")
-                    .disabled(model.isConnected || model.phase == .connecting)
+                VStack(alignment: .leading, spacing: 20) {
+                    connectionHero
+                    if let detail = model.connectionDetail { StatusText(text: detail) }
 
-                    if model.preferredLink != .wifi {
-                        Text("USB：用数据线连接相机与 iPhone。R5 Mark II 在「选择USB连接应用程序」中选「照片导入/遥控」。")
-                            .foregroundStyle(.secondary)
-                    }
-                    if model.preferredLink != .usb {
-                        Text("Wi-Fi：手机加入相机的 Wi-Fi，填入机身「Camera Control API」显示的地址。蓝牙可用于佳能 Camera Connect 配对。")
-                            .foregroundStyle(.secondary)
+                    StudioCard(title: "连接方式", systemImage: "link") {
+                        Group {
+                            if dynamicTypeSize.isAccessibilitySize {
+                                Picker("连接方式", selection: $form.preferredLink) {
+                                    ForEach(CameraLink.allCases) { link in Text(link.rawValue).tag(link) }
+                                }
+                                .pickerStyle(.menu)
+                            } else {
+                                Picker("连接方式", selection: $form.preferredLink) {
+                                    ForEach(CameraLink.allCases) { link in Text(link.rawValue).tag(link) }
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("camera.transport")
+                        .disabled(model.isConnected || model.phase == .connecting)
 
-                        TextField("相机地址", text: $form.addressText)
+                        if model.preferredLink != .wifi {
+                            Label(model.preferredLink == .automatic ? "自动优先查找 USB，再尝试 Wi-Fi 地址。" : "用数据线连接相机与 iPhone。", systemImage: "cable.connector")
+                                .font(.subheadline)
+                                .foregroundStyle(StudioTheme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if model.preferredLink != .usb {
+                            Text("Wi-Fi 地址以机身 Camera Control API 显示为准。")
+                                .font(.subheadline)
+                                .foregroundStyle(StudioTheme.secondaryText)
+                            TextField("相机地址", text: $form.addressText)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
                             .textContentType(.URL)
                             .accessibilityIdentifier("camera.address")
+                            .accessibilityLabel("相机地址")
                             .submitLabel(.go)
-                            .padding(12)
-                            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                            .padding(14)
+                            .frame(minHeight: 48)
+                            .background(StudioTheme.background, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .strokeBorder(StudioTheme.border, lineWidth: 1)
+                            }
                             .disabled(model.isConnected || model.phase == .connecting)
                             .onSubmit { Task { await model.connect() } }
 
-                        Button("填入常见热点地址") {
-                            model.useCommonAddress()
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(model.isConnected || model.phase == .connecting)
-                    }
+                        Button("填入常见热点地址") { model.useCommonAddress() }
+                            .buttonStyle(StudioSecondaryButtonStyle())
+                            .disabled(model.isConnected || model.phase == .connecting)
 
-                    Button {
-                        Task {
-                            if model.isConnected || model.phase == .connecting {
-                                model.disconnect()
-                            } else {
-                                await model.connect()
-                            }
                         }
-                    } label: {
-                        if model.phase == .connecting {
-                            HStack {
-                                ProgressView()
-                                Text("取消连接")
+
+                        Button {
+                            Task {
+                                if model.isConnected || model.phase == .connecting { model.disconnect() }
+                                else { await model.connect() }
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                if model.phase == .connecting {
+                                    ProgressView().tint(.black)
+                                    Text("取消连接")
+                                } else {
+                                    Image(systemName: model.isConnected ? "personalhotspot.slash" : "camera")
+                                    Text(model.isConnected ? "断开相机" : "连接相机")
+                                }
                             }
                             .frame(maxWidth: .infinity)
-                        } else {
-                            Text(model.isConnected ? "断开" : "连接")
-                                .frame(maxWidth: .infinity)
                         }
+                        .buttonStyle(StudioPrimaryButtonStyle())
+                        .accessibilityIdentifier("camera.connect")
+                        .controlSize(.large)
+                        .disabled(model.isCapturing)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("camera.connect")
-                    .controlSize(.large)
-                    .disabled(model.isCapturing)
 
                     if let link = model.activeLink {
-                        Label("当前连接：\(link.rawValue)", systemImage: link == .usb ? "cable.connector" : "wifi")
-                            .accessibilityIdentifier("camera.activeTransport")
-                    }
-                    if model.activeLink == .usb {
-                        if !model.usbControlsGranted {
-                            Button("检查 USB 快门与调参能力") { Task { await model.inspectUSBControls() } }
-                                .buttonStyle(.bordered)
-                                .disabled(model.usbControlChecks)
+                        StudioCard(title: "当前连接", systemImage: link == .usb ? "cable.connector" : "wifi") {
+                            Label("当前连接：\(link.rawValue)", systemImage: link == .usb ? "cable.connector" : "wifi")
+                                .font(.headline)
+                                .accessibilityIdentifier("camera.activeTransport")
+                            if link == .usb {
+                                if !model.usbControlsGranted {
+                                    Button("检查 USB 快门与调参能力") { Task { await model.inspectUSBControls() } }
+                                        .buttonStyle(StudioSecondaryButtonStyle())
+                                        .disabled(model.usbControlChecks)
+                                }
+                                if let message = model.usbControlMessage { StatusText(text: message) }
+                            }
                         }
-                        if let message = model.usbControlMessage { StatusText(text: message) }
-                    }
-
-                    if let detail = model.connectionDetail {
-                        StatusText(text: detail)
                     }
 
                     if model.isConnected {
-                        VStack(alignment: .leading, spacing: 8) {
+                        StudioCard(title: "设备状态", systemImage: "camera.aperture") {
                             Text(model.device.productName ?? "已连接，型号未返回")
-                                .font(.headline)
+                                .font(.title3.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
                             if let firmware = model.device.firmwareVersion {
-                                Text("固件 \(firmware)")
-                                    .foregroundStyle(.secondary)
+                                Text("固件 \(firmware)").font(.subheadline).foregroundStyle(StudioTheme.secondaryText)
                             }
                             if let battery = model.device.batteryLevel {
-                                Text(CCAPIText.battery(battery))
-                                    .foregroundStyle(.secondary)
+                                Text(CCAPIText.battery(battery)).font(.subheadline).foregroundStyle(StudioTheme.secondaryText)
                             }
+                            Divider().overlay(StudioTheme.border)
                             settingLine("光圈", model.settings.aperture)
                             settingLine("快门", model.settings.shutter)
                             settingLine("ISO", model.settings.iso)
                             settingLine("曝光补偿", model.settings.exposure)
                             settingLine("白平衡", model.settings.whiteBalance)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                     }
 
-                    Text("不需要填写 Canon 密钥。这台相机没有内置闪光灯；应用只会建议要不要外接补光，不会控制闪光灯。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    DisclosureGroup(isExpanded: $showingConnectionHelp) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("USB：用数据线连接相机与 iPhone。R5 Mark II 在「选择USB连接应用程序」中选「照片导入/遥控」。")
+                            Text("手机可以先加入相机的 Wi-Fi。佳能文档里的示例是 \(CameraAddress.commonExample)，相机当热点时经常使用这个地址；请以相机实际显示为准。")
+                            Text("Wi-Fi 使用机身 Camera Control API 显示的地址；蓝牙可用于佳能 Camera Connect 配对。自动选择会按连接流程尝试 USB 和 Wi-Fi。")
+                            Text("无需填写 Canon 密钥。闪光只提供外接补光建议，应用不会控制闪光灯。")
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(StudioTheme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 10)
+                    } label: {
+                        Label("连接帮助与使用说明", systemImage: "questionmark.circle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(StudioTheme.text)
+                            .frame(minHeight: 44, alignment: .leading)
+                    }
+                    .accessibilityIdentifier("camera.connectionHelp")
+                    .studioCard()
                 }
-                .padding()
+                .frame(maxWidth: StudioTheme.contentMaxWidth)
+                .padding(16)
+                .frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .background(StudioTheme.background.ignoresSafeArea())
             .navigationTitle("连接")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(StudioTheme.background, for: .navigationBar)
         }
     }
 
+    private var connectionHero: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Image(systemName: "camera.aperture")
+                    .font(.system(size: 62, weight: .regular))
+                    .foregroundStyle(StudioTheme.text)
+                    .padding(18)
+                    .background(StudioTheme.raised, in: Circle())
+                    .overlay { Circle().strokeBorder(StudioTheme.border, lineWidth: 1) }
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("连接你的相机")
+                    .font(.largeTitle.weight(.semibold))
+                    .foregroundStyle(StudioTheme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text("在机身拍摄，在这里查看与调色。")
+                    .font(.body)
+                    .foregroundStyle(StudioTheme.secondaryText)
+            }
+            StudioConnectionBadge(title: connectionTitle, isActive: model.isConnected)
+        }
+        .padding(.vertical, 12)
+    }
+
+    private var connectionTitle: String {
+        if model.isConnected { return "相机已连接" }
+        if model.phase == .connecting { return "正在建立连接" }
+        if model.phase == .failed { return "连接未完成" }
+        return "尚未连接相机"
+    }
+
     private func settingLine(_ title: String, _ setting: CCAPISetting?) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(title).foregroundStyle(StudioTheme.secondaryText)
+            Spacer(minLength: 8)
             Text(setting.map(CCAPIText.settingValue) ?? "未读取")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(StudioTheme.text)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
         }
         .font(.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }
