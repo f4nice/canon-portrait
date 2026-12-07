@@ -34,6 +34,7 @@ compile_and_run() {
 }
 
 ccapi_sources=(
+    Camera/PortraitCamera/CCAPI/CameraConnectionTrace.swift
     Camera/PortraitCamera/CCAPI/CameraDigestLogin.swift
     Camera/PortraitCamera/CCAPI/CameraTrustProfile.swift
     Camera/PortraitCamera/CCAPI/CCAPIModels.swift

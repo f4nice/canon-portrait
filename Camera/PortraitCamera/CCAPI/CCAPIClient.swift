@@ -431,7 +431,7 @@ actor CCAPIClient {
     }
 
     private static func discoverVersions(session: URLSession, root: URL) async throws -> [String] {
-        let rootResult = try await perform(session: session, root: root, path: "/ccapi", method: "GET", timeout: 6)
+        let rootResult = try await perform(session: session, root: root, path: "/ccapi", method: "GET", timeout: 18)
         if (200...299).contains(rootResult.status) {
             let parsed = CCAPIParsing.versions(in: rootResult.data)
             if !parsed.isEmpty { return parsed }
@@ -510,21 +510,28 @@ actor CCAPIClient {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        #if DEBUG && canImport(Security)
+        let trace = (session.delegate as? CCAPISessionDelegate)?.trace
+        trace?.event("request", ["method": method, "url": url.absoluteString, "requestTimeout": timeout,
+                                  "sessionRequestTimeout": session.configuration.timeoutIntervalForRequest,
+                                  "sessionResourceTimeout": session.configuration.timeoutIntervalForResource])
+        #endif
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw CCAPIError.unexpectedResponse }
             #if DEBUG && canImport(Security)
-            if path == "/ccapi", let delegate = session.delegate as? CCAPISessionDelegate {
-                session.delegateQueue.addOperation { delegate.finishDiscovery(["status": http.statusCode]) }
-            }
+            trace?.event("response", ["url": url.absoluteString, "status": http.statusCode])
+            if path == "/ccapi" { trace?.endDiscovery(["status": http.statusCode]) }
             #endif
             return (http.statusCode, data)
         } catch let error as CCAPIError {
             throw error
         } catch let error as URLError {
             #if DEBUG && canImport(Security)
-            if path == "/ccapi", let delegate = session.delegate as? CCAPISessionDelegate {
-                session.delegateQueue.addOperation { delegate.finishDiscovery(["urlError": error.code.rawValue]) }
+            trace?.event("request-error", CameraConnectionTrace.errorFields(error as NSError))
+            if path == "/ccapi" {
+                trace?.endDiscovery(["urlError": error.code.rawValue])
+                if error.code == .timedOut { trace?.probeTCP() }
             }
             #endif
             throw Self.map(error)
@@ -550,7 +557,7 @@ actor CCAPIClient {
             delegate.cameraLogin = try CameraDigestLogin.load(for: profile)
         }
         #if DEBUG
-        delegate.beginDiagnostics(root: root)
+        delegate.trace = CameraConnectionTrace(root: root, hasAnchor: delegate.cameraTrust != nil, hasLogin: delegate.cameraLogin != nil)
         #endif
         #endif
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
@@ -586,29 +593,7 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
     fileprivate var cameraLogin: CameraDigestLogin?
 
     #if DEBUG
-    // Written only for this paired camera in development builds. No headers, credentials or bodies.
-    private var receipt: [String: Any] = [:]
-
-    fileprivate func beginDiagnostics(root: URL) {
-        guard cameraTrust != nil, let host = root.host else { return }
-        receipt = ["attempt": UUID().uuidString, "started": Date().timeIntervalSince1970,
-                   "host": host, "port": root.port ?? 443, "rootInstalled": true,
-                   "loginProvisioned": cameraLogin != nil]
-        record([:])
-    }
-
-    fileprivate func finishDiscovery(_ fields: [String: Any]) {
-        record(fields.merging(["finished": Date().timeIntervalSince1970]) { _, new in new })
-    }
-
-    // After initialization, all callbacks run on the session's serial delegate queue.
-    private func record(_ fields: [String: Any]) {
-        guard !receipt.isEmpty, receipt["finished"] == nil || fields["transactions"] != nil else { return }
-        receipt.merge(fields) { _, new in new }
-        guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
-              let data = try? JSONSerialization.data(withJSONObject: receipt) else { return }
-        try? data.write(to: dir.appendingPathComponent("camera-discovery.json"), options: .atomic)
-    }
+    fileprivate var trace: CameraConnectionTrace?
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         guard task.originalRequest?.url?.path == "/ccapi" else { return }
@@ -620,52 +605,67 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
             if let response = metric.response as? HTTPURLResponse { result["status"] = response.statusCode }
             return result
         }
-        record(["transactions": transactions])
+        trace?.event("metrics", ["transactions": transactions], summary: ["transactions": transactions])
     }
     #endif
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let space = challenge.protectionSpace
-        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust {
-            urlSession(session, didReceive: challenge, completionHandler: completionHandler)
-            return
-        }
-        #if DEBUG
-        if task.originalRequest?.url?.path == "/ccapi" {
-            record(["httpAuthChallenge": space.authenticationMethod, "previousFailures": challenge.previousFailureCount])
-        }
-        #endif
-        if let credential = cameraLogin?.credential(for: space, failures: challenge.previousFailureCount) {
-            completionHandler(.useCredential, credential)
-        } else {
-            completionHandler(.rejectProtectionSpace, nil)
-        }
+        answer(challenge, level: "task", completionHandler)
     }
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        answer(challenge, level: "session", completionHandler)
+    }
+
+    private func answer(_ challenge: URLAuthenticationChallenge, level: String,
+                        _ complete: (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
-        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let cameraTrust else {
-            completionHandler(.performDefaultHandling, nil)
-            return
+        let isTrust = space.authenticationMethod == NSURLAuthenticationMethodServerTrust
+        #if DEBUG
+        let fields: [String: Any] = ["level": level, "method": space.authenticationMethod, "host": space.host,
+                                     "port": space.port, "previousFailures": challenge.previousFailureCount]
+        trace?.event("challenge-enter", fields, summary: isTrust ? ["serverTrustChallenge": true] : ["httpAuthChallenge": space.authenticationMethod])
+        #endif
+        var trustError: Int?
+        var credential: URLCredential?
+        let disposition: URLSession.AuthChallengeDisposition
+        let label: String
+        if isTrust, let cameraTrust {
+            let accepted = space.protocol?.lowercased() == "https" && space.serverTrust.map {
+                cameraTrust.accepts($0, host: space.host, port: space.port, rejected: { trustError = $0 })
+            } == true
+            if accepted, let trust = space.serverTrust {
+                credential = URLCredential(trust: trust)
+                disposition = .useCredential
+                label = "useCredential"
+            } else {
+                disposition = .cancelAuthenticationChallenge
+                label = "cancelAuthenticationChallenge"
+            }
+        } else if isTrust || level == "session" {
+            disposition = .performDefaultHandling
+            label = "performDefaultHandling"
+        } else if let login = cameraLogin?.credential(for: space, failures: challenge.previousFailureCount) {
+            credential = login
+            disposition = .useCredential
+            label = "useCredential"
+        } else {
+            disposition = .rejectProtectionSpace
+            label = "rejectProtectionSpace"
         }
         #if DEBUG
-        record(["serverTrustChallenge": true])
-        #endif
-        guard space.protocol?.lowercased() == "https", let trust = space.serverTrust,
-              cameraTrust.accepts(trust, host: space.host, port: space.port, rejected: { code in
-                  #if DEBUG
-                  self.record(["appleTrustError": code])
-                  #endif
-              }) else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
+        var decision = fields
+        decision["disposition"] = label
+        var summary: [String: Any] = [:]
+        if isTrust, cameraTrust != nil {
+            summary["trustAccepted"] = disposition == .useCredential
+            if let trustError { summary["appleTrustError"] = trustError }
         }
-        #if DEBUG
-        record(["trustAccepted": true])
+        trace?.event("challenge-complete", decision.merging(summary) { _, new in new }, summary: summary)
         #endif
-        completionHandler(.useCredential, URLCredential(trust: trust))
+        complete(disposition, credential)
     }
     #endif
 
