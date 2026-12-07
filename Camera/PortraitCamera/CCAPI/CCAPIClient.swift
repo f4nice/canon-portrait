@@ -442,11 +442,16 @@ actor CCAPIClient {
         let rootResult = try await perform(session: session, root: root, path: "/ccapi", method: "GET", timeout: 18)
         if (200...299).contains(rootResult.status) {
             let parsed = CCAPIParsing.versions(in: rootResult.data)
+            #if DEBUG && canImport(Security)
+            (session.delegate as? CCAPISessionDelegate)?.trace?.event(
+                "discovery-versions", ["versions": parsed, "responseBytes": rootResult.data.count])
+            #endif
             if !parsed.isEmpty { return parsed }
         } else if rootResult.status == 401 || rootResult.status == 403 {
             throw CCAPIError.unauthorized
         }
         var found: [String] = []
+        var rejectedLogin = false
         for candidate in ["ver130", "ver120", "ver110", "ver100"] {
             let probe = try? await perform(
                 session: session,
@@ -455,11 +460,14 @@ actor CCAPIClient {
                 method: "GET",
                 timeout: 5
             )
-            if let probe, (200...299).contains(probe.status) {
+            guard let probe else { continue }
+            if (200...299).contains(probe.status) {
                 found.append(candidate)
+            } else if probe.status == 401 || probe.status == 403 {
+                rejectedLogin = true
             }
         }
-        if found.isEmpty { throw CCAPIError.notCCAPI }
+        if found.isEmpty { throw rejectedLogin ? CCAPIError.unauthorized : CCAPIError.notCCAPI }
         return found
     }
 

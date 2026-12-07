@@ -28,6 +28,7 @@ final class AppModel {
         }
     }
     private(set) var pendingCameraPin: CameraPeerPin?
+    private(set) var cameraLoginOrigin: URL?
     var addressText = CameraAddress.initialAddress(
         saved: UserDefaults.standard.string(forKey: CameraAddress.configuredOriginKey),
         paired: (try? CameraTrustProfile.load())?.origin
@@ -142,6 +143,7 @@ final class AppModel {
     func connect() async {
         guard phase != .connecting, !isCapturing else { return }
         pendingCameraPin = nil
+        cameraLoginOrigin = nil
         invalidateFollow(reason: "正在连接，建立新照片基线。")
         followState = CameraFollowState()
         stopLiveView()
@@ -232,8 +234,24 @@ final class AppModel {
             if let issue = error as? CameraPairingFailure, case .confirmation(let pin) = issue {
                 pendingCameraPin = pin
             }
+            if error as? CCAPIError == .unauthorized,
+               let origin = try? CameraAddress.rootURL(from: addressText),
+               let profile = try? CameraTrustProfile.load(),
+               origin.scheme == "https", let host = origin.host, profile.matches(host: host, port: origin.port ?? 443) {
+                cameraLoginOrigin = origin
+            }
             connectionDetail = [usbIssue, message(from: error)].compactMap { $0 }.joined(separator: "\n")
         }
+    }
+
+    func saveCameraLogin(username: String, password: String, origin: URL) throws {
+        guard phase == .failed, cameraLoginOrigin == origin, preferredLink != .usb,
+              (try? CameraAddress.rootURL(from: addressText)) == origin,
+              let profile = try CameraTrustProfile.load(), let host = origin.host,
+              profile.matches(host: host, port: origin.port ?? 443) else {
+            throw CCAPIError.invalidAddress
+        }
+        try CameraDigestLogin.save(username: username, password: password, for: profile)
     }
 
     func confirmCameraPin(_ pin: CameraPeerPin) async {

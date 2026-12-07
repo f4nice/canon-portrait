@@ -16,6 +16,7 @@ private enum CaptureScenario: Sendable {
     case jpeg(Data)
     case drainFailure
     case malformedDrain
+    case discoveryLoginRejected
 }
 
 private struct CaptureRequests {
@@ -54,9 +55,15 @@ private final class CaptureFixtureStore: @unchecked Sendable {
         let path = url.path
         requests.urls.append(url.absoluteString)
         if path == "/ccapi" {
+            if case .discoveryLoginRejected = scenario { return json([:]) }
             return json(["ver100": [["url": "/ccapi/ver100/deviceinformation"]]])
         }
-        if path.hasSuffix("/deviceinformation") { return json(["productname": "Capture fixture"]) }
+        if path.hasSuffix("/deviceinformation") {
+            if case .discoveryLoginRejected = scenario {
+                return (path == "/ccapi/ver100/deviceinformation" ? 401 : 404, Data())
+            }
+            return json(["productname": "Capture fixture"])
+        }
         if path.hasSuffix("/devicestatus/battery") { return json(["batterylist": [["level": "80"]]]) }
         if path.hasSuffix("/event/polling") {
             polls += 1
@@ -143,6 +150,12 @@ private func fixtureClient(_ scenario: CaptureScenario) async throws -> CCAPICli
 @main
 private struct CaptureCheck {
     static func main() async throws {
+        do {
+            _ = try await fixtureClient(.discoveryLoginRejected)
+            fatalError("Expected a CCAPI login rejection")
+        } catch let error as CCAPIError {
+            captureExpect(error == .unauthorized)
+        }
         let raw = try await fixtureClient(.rawOnly)
         do {
             _ = try await raw.captureJPEG()

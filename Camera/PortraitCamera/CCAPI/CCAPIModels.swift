@@ -105,7 +105,7 @@ enum CCAPIError: Error, Equatable {
         case .insecureHTTPBlocked:
             return "系统拦截了明文 HTTP。请使用相机的局域网地址。"
         case .unauthorized:
-            return "相机拒绝登录。请核对机身用户认证账号、密码和当前地址的 HTTPS 配对。"
+            return "机身拒绝了 CCAPI 登录。请核对相机「用户认证 → 编辑帐户」中的用户名和密码。"
         case .requestFailed(let status, let message):
             if let friendly = CCAPIParsing.localizedCameraMessage(message) {
                 return friendly
@@ -118,7 +118,7 @@ enum CCAPIError: Error, Equatable {
             }
             return "相机返回了错误（HTTP \(status)）。"
         case .notCCAPI:
-            return "这个地址没有返回 CCAPI。请核对 IP 和端口，一般是 8080。"
+            return "未能发现可读取的 CCAPI 接口。请核对机身显示的地址和 Camera Control API 状态。"
         case .unexpectedResponse:
             return "相机的响应无法识别。"
         case .noJPEG:

@@ -4,6 +4,7 @@ struct ConnectView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showingConnectionHelp = false
+    @State private var showingCameraLogin = false
 
     var body: some View {
         @Bindable var form = model
@@ -12,6 +13,12 @@ struct ConnectView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     connectionHero
                     if let detail = model.connectionDetail { StatusText(text: detail) }
+
+                    if model.cameraLoginOrigin != nil, model.preferredLink != .usb {
+                        Button("输入机身 CCAPI 账号") { showingCameraLogin = true }
+                            .buttonStyle(StudioSecondaryButtonStyle())
+                            .accessibilityIdentifier("camera.digestLogin")
+                    }
 
                     if let pin = model.pendingCameraPin {
                         StudioCard(title: "确认机身证书", systemImage: "lock.shield") {
@@ -165,6 +172,15 @@ struct ConnectView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(StudioTheme.background, for: .navigationBar)
         }
+        .sheet(isPresented: $showingCameraLogin) {
+            if let origin = model.cameraLoginOrigin {
+                CameraLoginSheet(origin: origin) { username, password in
+                    try model.saveCameraLogin(username: username, password: password, origin: origin)
+                    showingCameraLogin = false
+                    Task { await model.connect() }
+                }
+            }
+        }
     }
 
     private var connectionHero: some View {
@@ -213,5 +229,48 @@ struct ConnectView: View {
         .font(.subheadline)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct CameraLoginSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var username = ""
+    @State private var password = ""
+    @State private var saveError: String?
+
+    let origin: URL
+    let save: (String, String) throws -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Text(CameraAddress.displayString(for: origin))
+                TextField("机身用户名", text: $username)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("机身密码", text: $password)
+                    .textContentType(.password)
+                if let saveError { Text(saveError).foregroundStyle(.red) }
+            }
+            .navigationTitle("机身 CCAPI 账号")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存并连接") {
+                        do {
+                            try save(username, password)
+                            password = ""
+                        } catch {
+                            saveError = "无法保存机身登录。请核对连接地址和账号输入。"
+                        }
+                    }
+                    .disabled(username.isEmpty || password.isEmpty)
+                }
+            }
+        }
     }
 }
