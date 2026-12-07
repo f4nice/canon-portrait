@@ -17,6 +17,7 @@ private enum CaptureScenario: Sendable {
     case drainFailure
     case malformedDrain
     case discoveryLoginRejected
+    case digest(password: String)
 }
 
 private struct CaptureRequests {
@@ -24,6 +25,8 @@ private struct CaptureRequests {
     var listings = 0
     var downloads: [String] = []
     var urls: [String] = []
+    var unsigned = 0
+    var signed = 0
 }
 
 private final class CaptureFixtureStore: @unchecked Sendable {
@@ -48,12 +51,31 @@ private final class CaptureFixtureStore: @unchecked Sendable {
         return requests
     }
 
+    static let digestHeader = "Basic realm=\"CameraControlApi\", Digest realm=\"CameraControlApi\", qop=\"auth\", "
+        + "algorithm=SHA-256, nonce=\"fixture-nonce\", opaque=\"fixture-opaque\""
+
     func reply(to request: URLRequest) -> (Int, Data) {
         lock.lock()
         defer { lock.unlock() }
         let url = request.url!
         let path = url.path
         requests.urls.append(url.absoluteString)
+        #if canImport(Security)
+        if case .digest(let password) = scenario, path != "/ccapi" {
+            // The camera lists its API without a login and protects everything below it.
+            guard let sent = request.value(forHTTPHeaderField: "Authorization") else {
+                requests.unsigned += 1
+                return (401, Data())
+            }
+            requests.signed += 1
+            let fields = CameraDigestChallenge.challenges(in: sent).first ?? [:]
+            let expected = CameraDigestChallenge.strongest(in: Self.digestHeader)!.authorization(
+                username: "fixture", password: password, method: request.httpMethod ?? "GET",
+                uri: CameraDigestChallenge.requestTarget(of: url), cnonce: fields["cnonce"] ?? "",
+                count: Int(fields["nc"] ?? "", radix: 16) ?? 0)
+            if sent != expected { return (401, Data()) }
+        }
+        #endif
         if path == "/ccapi" {
             if case .discoveryLoginRejected = scenario { return json([:]) }
             return json(["ver100": [["url": "/ccapi/ver100/deviceinformation"]]])
@@ -110,7 +132,8 @@ private final class CaptureURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let (status, data) = CaptureFixtureStore.shared.reply(to: request)
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        let headers = status == 401 ? ["WWW-Authenticate": CaptureFixtureStore.digestHeader] : nil
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
@@ -156,6 +179,32 @@ private struct CaptureCheck {
         } catch let error as CCAPIError {
             captureExpect(error == .unauthorized)
         }
+        #if canImport(Security)
+        func digestClient(password: String) async throws -> CCAPIClient {
+            CaptureFixtureStore.shared.install(.digest(password: "fixture-secret"))
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [CaptureURLProtocol.self]
+            let origin = URL(string: "https://capture-fixture.invalid")!
+            let login = CameraDigestLogin(origin: origin, certificateSHA256: "test-only",
+                                          username: "fixture", password: password)
+            return try await CCAPIClient.connect(
+                root: origin, session: CCAPIClient.checkSession(configuration: configuration, login: login))
+        }
+        let digest = try await digestClient(password: "fixture-secret")
+        let digestDevice = await digest.device()
+        captureExpect(digestDevice.productName == "Capture fixture")
+        let digestRequests = CaptureFixtureStore.shared.snapshot()
+        // Only the first protected request needs the extra round trip.
+        captureExpect(digestRequests.unsigned == 1 && digestRequests.signed == 2)
+        await digest.shutdown()
+        do {
+            _ = try await digestClient(password: "wrong")
+            fatalError("A wrong camera password connected")
+        } catch let error as CCAPIError {
+            captureExpect(error == .unauthorized)
+        }
+        print("PASS: SHA-256 Digest is answered once for the paired origin and a wrong password stays unauthorized")
+        #endif
         let raw = try await fixtureClient(.rawOnly)
         do {
             _ = try await raw.captureJPEG()

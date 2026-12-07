@@ -54,6 +54,10 @@ struct CameraTrustCheck {
             try verify(wrongName, anchor: root)
             preconditionFailure("Wrong SAN must fail before enrollment")
         } catch CameraPairingFailure.unverified { }
+        do {
+            try verify(canonLike, anchor: root)
+            preconditionFailure("A leaf without serverAuth needs a verified fingerprint in the pairing")
+        } catch CameraPairingFailure.leafNotEnrolled { }
         try confirmFirst(canonLike, verifiedLeaf: canonPin)
         precondition((try? verify(canonLike, anchor: unrelated, verifiedLeaf: canonPin)) == nil)
         precondition((try? verify(canonLike, anchor: root, verifyDate: Date().addingTimeInterval(7 * 86400),
@@ -76,6 +80,33 @@ struct CameraTrustCheck {
         let proxy = URLProtectionSpace(proxyHost: host, port: 443, type: NSURLProtectionSpaceHTTPSProxy,
                                        realm: "CameraControlApi", authenticationMethod: digest)
         precondition(login.credential(for: proxy, failures: 0) == nil)
+        // RFC 7616 section 3.9.1 vectors.
+        let offered = "Digest realm=\"http-auth@example.org\", qop=\"auth, auth-int\", algorithm=SHA-256, "
+            + "nonce=\"7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v\", opaque=\"FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS\", "
+            + "Digest realm=\"http-auth@example.org\", qop=\"auth, auth-int\", algorithm=MD5, "
+            + "nonce=\"7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v\", opaque=\"FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS\""
+        precondition(CameraDigestChallenge.challenges(in: offered).map { $0["algorithm"] } == ["SHA-256", "MD5"])
+        let strongest = CameraDigestChallenge.strongest(in: offered)!
+        precondition(strongest.algorithm == "SHA-256" && strongest.qop == "auth")
+        func answer(_ challenge: CameraDigestChallenge) -> String {
+            challenge.authorization(username: "Mufasa", password: "Circle of Life", method: "GET", uri: "/dir/index.html",
+                                    cnonce: "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ", count: 1)
+        }
+        precondition(answer(strongest).contains("response=\"753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1\""))
+        precondition(answer(strongest).contains("nc=00000001") && answer(strongest).contains("algorithm=SHA-256,"))
+        var legacy = strongest
+        legacy.algorithm = "MD5"
+        precondition(answer(legacy).contains("response=\"8ca523f5e9506fed4657c9700eebdbec\""))
+        precondition(CameraDigestChallenge.strongest(in: "Basic realm=\"x\"") == nil)
+        precondition(CameraDigestChallenge.strongest(in: "Digest realm=\"x\", nonce=\"n\", qop=\"auth-int\"") == nil)
+        precondition(CameraDigestChallenge.strongest(in: "Digest realm=\"x\", nonce=\"n\", algorithm=SHA-512-256") == nil)
+        precondition(CameraDigestChallenge.strongest(in: "Digest realm=\"a \\\"b\\\"\", nonce=\"n\"")?.realm == "a \"b\"")
+        precondition(CameraDigestChallenge.requestTarget(of: URL(string: "https://192.0.2.44/ccapi/ver100/event/polling?continue=off")!)
+                     == "/ccapi/ver100/event/polling?continue=off")
+        precondition(login.covers(URL(string: "https://192.0.2.44/ccapi")!))
+        precondition(!login.covers(URL(string: "http://192.0.2.44/ccapi")!))
+        precondition(!login.covers(URL(string: "https://192.0.2.45/ccapi")!))
+        precondition(!login.covers(URL(string: "https://192.0.2.44:8443/ccapi")!))
         print("Camera HTTPS: scoped origin, signature chain, IP SAN and expiry verified")
     }
 }

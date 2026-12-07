@@ -79,7 +79,9 @@ enum CCAPIError: Error, Equatable {
     case invalidAddress
     case unreachable
     case timedOut
+    case localNetworkDenied
     case cameraCertificate
+    case addressNotPaired(paired: String)
     case insecureHTTPBlocked
     case unauthorized
     case requestFailed(status: Int, message: String?)
@@ -99,7 +101,11 @@ enum CCAPIError: Error, Equatable {
         case .unreachable:
             return "找不到相机。请确认手机已加入相机 Wi-Fi，并且相机已打开 CCAPI。"
         case .timedOut:
-            return "相机没有及时响应。请靠近相机后再试。"
+            return "相机没有及时响应。请核对地址是否为机身当前显示的地址，并靠近相机后再试。"
+        case .localNetworkDenied:
+            return "系统没有允许「人像」访问本地网络。请到 设置 → 隐私与安全性 → 本地网络 打开后再连接。"
+        case .addressNotPaired(let paired):
+            return "这个地址还没有配对，无法验证机身证书。已配对的机身地址是 \(paired)。请核对机身当前显示的地址；地址变了需要重新配对。"
         case .cameraCertificate:
             return "无法验证机身的 HTTPS 证书。请核对机身地址、日期和已配对的相机证书。"
         case .insecureHTTPBlocked:

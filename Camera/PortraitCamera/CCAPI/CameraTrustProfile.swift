@@ -36,12 +36,14 @@ enum CameraPairingFailure: LocalizedError {
     case confirmation(CameraPeerPin)
     case changed
     case unverified
+    case leafNotEnrolled
 
     var errorDescription: String? {
         switch self {
         case .confirmation: return "请核对这台相机的 SHA-256 指纹，确认后继续连接。"
         case .changed: return "相机证书指纹已改变。请重新核对并配对这台机身。"
         case .unverified: return "机身证书无法通过验证。请核对机身日期和 HTTPS 配对资料。"
+        case .leafNotEnrolled: return "机身证书没有声明服务器用途，而配对资料里没有这张证书的已验证指纹。请用配对工具重新配对这台机身。"
         }
     }
 }
@@ -104,6 +106,10 @@ struct CameraTrustProfile: Decodable {
             guard let error else { throw CameraPairingFailure.unverified }
             let code = CFErrorGetCode(error)
             sslError(code)
+            let missingUsage = CFErrorGetDomain(error) as String == NSOSStatusErrorDomain
+                && code == Int(errSecInvalidExtendedKeyUsage)
+            // Still rejected. Say that the pairing lacks the leaf, instead of a general certificate error.
+            if missingUsage, verifiedLeafSHA256 == nil { throw CameraPairingFailure.leafNotEnrolled }
             // Older Canon TLS leaves can omit serverAuth. Limit this path to the exact
             // independently verified leaf, on its paired origin, with a valid CA chain.
             guard CFErrorGetDomain(error) as String == NSOSStatusErrorDomain,

@@ -240,6 +240,7 @@ actor CCAPIClient {
     private func shouldTryAnotherVersion(_ error: CCAPIError) -> Bool {
         switch error {
         case .cancelled, .unauthorized, .timedOut, .unreachable, .insecureHTTPBlocked, .cameraCertificate, .invalidAddress,
+             .localNetworkDenied, .addressNotPaired,
              .eventPollingBusy, .invalidContentLocator, .settingAcceptedUnconfirmed, .settingReadbackMismatch:
             return false
         case .requestFailed(_, _), .notCCAPI, .unexpectedResponse, .noJPEG:
@@ -387,12 +388,9 @@ actor CCAPIClient {
         }
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await Self.load(request, session: session)
         } catch let error as URLError {
-            #if canImport(Security)
-            if let failure = (session.delegate as? CCAPISessionDelegate)?.pairingFailure { throw failure }
-            #endif
-            throw Self.map(error)
+            throw Self.failure(for: error, session: session)
         } catch is CancellationError {
             throw CCAPIError.cancelled
         } catch {
@@ -538,7 +536,7 @@ actor CCAPIClient {
                                   "sessionResourceTimeout": session.configuration.timeoutIntervalForResource])
         #endif
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await load(request, session: session)
             guard let http = response as? HTTPURLResponse else { throw CCAPIError.unexpectedResponse }
             #if DEBUG && canImport(Security)
             trace?.event("response", ["url": url.absoluteString, "status": http.statusCode])
@@ -555,15 +553,42 @@ actor CCAPIClient {
                 if error.code == .timedOut { trace?.probeTCP() }
             }
             #endif
-            #if canImport(Security)
-            if let failure = (session.delegate as? CCAPISessionDelegate)?.pairingFailure { throw failure }
-            #endif
-            throw Self.map(error)
+            throw failure(for: error, session: session)
         } catch is CancellationError {
             throw CCAPIError.cancelled
         } catch {
             throw CCAPIError.unreachable
         }
+    }
+
+    /// Sends one request. When the camera asks for a Digest algorithm that the system never
+    /// raises as a challenge, answers it once here for the paired HTTPS origin only.
+    private static func load(_ request: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
+        #if canImport(Security)
+        guard let delegate = session.delegate as? CCAPISessionDelegate else {
+            return try await session.data(for: request)
+        }
+        var signed = request
+        delegate.signAhead(&signed)
+        let first = try await session.data(for: signed)
+        guard let http = first.1 as? HTTPURLResponse, http.statusCode == 401,
+              let retry = delegate.signedRetry(of: signed, after: http) else { return first }
+        return try await session.data(for: retry)
+        #else
+        return try await session.data(for: request)
+        #endif
+    }
+
+    private static func failure(for error: URLError, session: URLSession) -> Error {
+        let mapped = map(error)
+        #if canImport(Security)
+        guard let delegate = session.delegate as? CCAPISessionDelegate else { return mapped }
+        if let failure = delegate.pairingFailure { return failure }
+        if mapped == .cameraCertificate, let paired = delegate.pairedElsewhere {
+            return CCAPIError.addressNotPaired(paired: paired)
+        }
+        #endif
+        return mapped
     }
 
     private static func makeSession(for root: URL) throws -> URLSession {
@@ -575,10 +600,14 @@ actor CCAPIClient {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let delegate = CCAPISessionDelegate()
         #if canImport(Security)
-        if root.scheme?.lowercased() == "https", let host = root.host,
-           let profile = try CameraTrustProfile.load(), profile.matches(host: host, port: root.port ?? 443) {
-            delegate.cameraTrust = profile
-            delegate.cameraLogin = try CameraDigestLogin.load(for: profile)
+        if root.scheme?.lowercased() == "https", let host = root.host, let profile = try CameraTrustProfile.load() {
+            if profile.matches(host: host, port: root.port ?? 443) {
+                delegate.cameraTrust = profile
+                delegate.cameraLogin = try CameraDigestLogin.load(for: profile)
+            } else {
+                // The typed address has no pairing. Name the paired one if the certificate is then rejected.
+                delegate.pairedElsewhere = CameraAddress.displayString(for: profile.origin)
+            }
         }
         #if DEBUG
         delegate.trace = CameraConnectionTrace(root: root, hasAnchor: delegate.cameraTrust != nil, hasLogin: delegate.cameraLogin != nil)
@@ -593,7 +622,21 @@ actor CCAPIClient {
             && left.host?.lowercased() == right.host?.lowercased() && port(left) == port(right)
     }
 
+    /// Allows the Digest fallback to run against an isolated URLProtocol session in transport checks.
+    #if canImport(Security)
+    static func checkSession(configuration: URLSessionConfiguration, login: CameraDigestLogin) -> URLSession {
+        let delegate = CCAPISessionDelegate()
+        delegate.cameraLogin = login
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+    #endif
+
     private static func map(_ error: URLError) -> CCAPIError {
+        // iOS reports a refused Local Network permission as an unsatisfied path, not as a timeout.
+        if let path = (error as NSError).userInfo["_NSURLErrorNWPathKey"],
+           String(describing: path).lowercased().contains("local network prohibited") {
+            return .localNetworkDenied
+        }
         switch error.code {
         case .timedOut:
             return .timedOut
@@ -618,6 +661,64 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
     private let decisionLock = NSLock()
     private var failure: CameraPairingFailure?
     fileprivate var pairingFailure: CameraPairingFailure? { decisionLock.withLock { failure } }
+    /// Display address of the stored pairing when the session's own address has none.
+    fileprivate var pairedElsewhere: String?
+
+    // Digest answered in the client. Guarded by decisionLock.
+    private var systemDigestAnswers = 0
+    private var digest: CameraDigestChallenge?
+    private var digestCount = 0
+
+    private func sign(_ request: inout URLRequest, with challenge: CameraDigestChallenge, count: Int) {
+        guard let login = cameraLogin, let url = request.url else { return }
+        request.setValue(challenge.authorization(
+            username: login.username, password: login.password, method: request.httpMethod ?? "GET",
+            uri: CameraDigestChallenge.requestTarget(of: url),
+            cnonce: CameraDigestChallenge.clientNonce(), count: count), forHTTPHeaderField: "Authorization")
+    }
+
+    /// Reuses the last accepted challenge so later requests need one round trip.
+    fileprivate func signAhead(_ request: inout URLRequest) {
+        guard let url = request.url, cameraLogin?.covers(url) == true else { return }
+        let next: (CameraDigestChallenge, Int)? = decisionLock.withLock {
+            guard let digest else { return nil }
+            digestCount += 1
+            return (digest, digestCount)
+        }
+        if let next { sign(&request, with: next.0, count: next.1) }
+    }
+
+    /// A signed copy of `request` for a 401 the system left unanswered, or nil to report the 401.
+    fileprivate func signedRetry(of request: URLRequest, after response: HTTPURLResponse) -> URLRequest? {
+        let header = response.value(forHTTPHeaderField: "WWW-Authenticate") ?? ""
+        let offered = CameraDigestChallenge.strongest(in: header)
+        var retry: URLRequest?
+        let systemAnswers = decisionLock.withLock { systemDigestAnswers }
+        if let offered, systemAnswers == 0, let url = request.url, response.url == url,
+           cameraLogin?.covers(url) == true {
+            // The same nonce rejected twice means the account is wrong, not that the nonce expired.
+            let repeated = decisionLock.withLock { () -> Bool in
+                let same = request.value(forHTTPHeaderField: "Authorization") != nil && digest?.nonce == offered.nonce
+                digest = same ? nil : offered
+                digestCount = same ? 0 : 1
+                return same
+            }
+            if !repeated {
+                var signed = request
+                sign(&signed, with: offered, count: 1)
+                retry = signed
+            }
+        }
+        #if DEBUG
+        let all = CameraDigestChallenge.challenges(in: header)
+        trace?.event("auth-challenge", [
+            "path": request.url?.path ?? "", "schemes": all.compactMap { $0["scheme"] },
+            "algorithms": all.filter { $0["scheme"] == "digest" }.map { $0["algorithm"] ?? "MD5 (default)" },
+            "qop": all.compactMap { $0["qop"] }, "loginProvisioned": cameraLogin != nil,
+            "systemDigestAnswers": systemAnswers, "clientDigestAnswer": retry != nil])
+        #endif
+        return retry
+    }
 
     #if DEBUG
     fileprivate var trace: CameraConnectionTrace?
@@ -678,6 +779,7 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
             label = "performDefaultHandling"
         } else if let login = cameraLogin?.credential(for: space, failures: challenge.previousFailureCount) {
             credential = login
+            decisionLock.withLock { systemDigestAnswers += 1 }
             disposition = .useCredential
             label = "useCredential"
         } else {
