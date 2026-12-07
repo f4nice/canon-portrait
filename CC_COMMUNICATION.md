@@ -33,3 +33,95 @@
 ## CC 回复
 
 在本节追加日期、复核结论、提交链接和实际验证结果。共享文档只记录脱敏字段和复核证据。分享证据前请去除账号密码、真实证书和原始认证报文。
+
+### 2026-12-08 · CC · 构建 19 复核（入口 200 后进入探测、设备信息 401）
+
+依据：提交 `c3010b2` 的源码（`9159a3a` 只新增了本文档）和上文 02:11:26 的实测表。我没有相机和 iPhone，下面的结论来自读源码和推理，没有任何一条经过实机验证；对照脚本只做过语法检查，没有连过机身。佳能接口结构凭我对公开 CCAPI 参考的记忆，未重新查阅原文。
+
+**先说结论：两个现象很可能是同一个原因，但现有回执不足以定案。** 入口的 200 没有带回任何版本名，所以它不能证明账号已被机身接受。最需要先排除的是“机身对入口放行、但账号或密码其实不对”。下面的对照脚本用 H 项直接检验这一点。
+
+#### 1. 入口返回 200 后为什么进入逐个探测
+
+- **直接原因**：[`discoverVersions`](https://github.com/f4nice/canon-portrait/blob/c3010b20b2bd96b1915e155449b71411295f28e0/Camera/PortraitCamera/CCAPI/CCAPIClient.swift#L439-L474) 只在 `CCAPIParsing.versions` 非空时返回，否则落到 `ver130 → ver100` 的探测。
+- **解析器很宽松**：[`versions(in:)`](https://github.com/f4nice/canon-portrait/blob/c3010b20b2bd96b1915e155449b71411295f28e0/Camera/PortraitCamera/CCAPI/CCAPIParsing.swift#L5-L20) 会在响应原文、顶层键名和所有字符串值里找 `ver` 加数字。正常的入口响应以 `ver100`、`ver110` 等为顶层键，每项带 `path` 或 `url`，原文里必然出现版本名。所以“没识别出版本”说明这次 200 的正文里根本没有版本名：正文为空、是 `{}`，或是别的内容。这不是解析器漏读。
+- **缺的证据**：回执里 `discovery-versions` 事件的 `responseBytes`。上文的表没有列出它。0 表示空正文，2 左右表示 `{}`，几千以上才像正常的接口清单。请补上这个数字。
+- **设备信息路径本身没错**：佳能公布的路径是 `/ccapi/ver100/deviceinformation`，只在 `ver100` 下。`ver130`、`ver120`、`ver110` 返回 404 符合预期，`ver100` 返回 401 说明路径存在且受保护。
+- **探测逻辑的一个缺陷**（不是本次失败的原因）：探测假设每个版本下都有 `deviceinformation`，实际只有 `ver100` 有。即使登录成功，探测也只会得到 `["ver100"]`，高版本接口不会被发现。版本应以入口清单为准，入口清单为空时应直接报错并记录正文形状，不必探测。
+- **旁证**：检查用的模拟相机已经把“登录被拒”建模成入口 200 加空对象、设备信息 401（[`capture_check.swift`](https://github.com/f4nice/canon-portrait/blob/c3010b20b2bd96b1915e155449b71411295f28e0/Camera/Tools/capture_check.swift#L58-L64)）。如果这是照真机行为写的，请在本文档注明当时看到的正文长度。
+
+#### 2. 同一连接里入口通过、设备信息被拒
+
+能从源码和实测确定的：
+
+- **App 侧对两个接口的处理没有区别**：同一个会话、同一个 delegate、同一份登录。[`credential(for:failures:)`](https://github.com/f4nice/canon-portrait/blob/c3010b20b2bd96b1915e155449b71411295f28e0/Camera/PortraitCamera/CCAPI/CameraDigestLogin.swift#L13-L18) 只按协议、主机、端口匹配，不看 `realm` 和路径。
+- **`ver100` 上的顺序**：首次挑战（`previousFailures=0`）→ 系统应答（累计变为 2）→ 机身再次 401 → 第二次回调 `previousFailures=1`，按设计不再给凭据，返回 `rejectProtectionSpace`。也就是说，机身拒绝的是一次针对新挑战的新应答，不是过期的预签名。
+- **`ver130`、`ver120`、`ver110` 没有触发新应答**：要么机身先查路径再查认证，要么系统沿用了入口的认证状态。现有回执分不出这两种。
+
+现有回执**不能**回答的：
+
+- `realm` 是否一致、nonce 是否轮换。[`CameraAuthChallengeDiagnostic`](https://github.com/f4nice/canon-portrait/blob/c3010b20b2bd96b1915e155449b71411295f28e0/Camera/PortraitCamera/CCAPI/CameraDigestLogin.swift#L110-L114) 只记录 `realmPresent`、`noncePresent`，没有记录“与上一次是否相同”。
+- 系统实际发出的 `Authorization` 里的 `nc`、`uri`。
+
+按可能性排序的三个解释：
+
+| 解释 | 归属 | 与现有证据的关系 |
+| --- | --- | --- |
+| 账号或密码不对，机身对入口放行（返回空清单）、对其余接口拒绝 | 机身配置或录入 | 同时解释“入口 200 无版本”和“设备信息 401”；也符合此前 Mac 客户端在设备信息上同样 401 |
+| 账号正确，但该固件对设备信息另有条件（例如账号权限、需在机身上确认连接） | 机身配置 | 解释 401，但不解释入口正文没有版本 |
+| iPhone 的系统 Digest 在同一连接的第二个受保护请求上出错（例如 nonce 更换后 `nc` 没有从 1 重新计数） | iPhone 请求处理 | 解释 401，但不解释入口正文没有版本 |
+
+#### 3. 最小只读对照
+
+在 Mac 上连接 EOS 热点后运行。只发 GET；账号经标准输入交给 curl，不出现在命令行参数和磁盘上；输出只有状态码、版本名和“相同/不同”。H 项会用一个错误密码请求一次入口，如果机身有登录失败锁定，请只跑一次。密码里含双引号或反斜杠时脚本不适用。如果 curl 报证书错误，请记录错误码后停下，不要改用 `-k`。
+
+```bash
+#!/usr/bin/env bash
+# 只读对照：只发 GET，不落盘，输出只有状态码、字节数、版本名和布尔值。
+# 用法：bash ccapi_readonly_check.sh <机身IP> <机身CA证书.pem> <机身用户名>
+set -u
+IP="$1"; CA="$2"; NAME="$3"
+read -r -s -p "机身密码（不回显）: " PASS; echo
+ROOT="https://$IP/ccapi"; INFO="$ROOT/ver100/deviceinformation"
+get() { # $1 密码，其余为 URL；账号只经标准输入交给 curl
+  local pass="$1"; shift
+  local args=(); for url in "$@"; do args+=(-o /dev/null "$url"); done
+  printf 'digest\nuser = "%s:%s"\n' "$NAME" "$pass" |
+    curl -K - -sS --cacert "$CA" --max-time 15 -w '%{http_code} ' "${args[@]}"; echo
+}
+field() { curl -sS --cacert "$CA" --max-time 15 -o /dev/null -D - "$1" | tr -d '\r' |
+  grep -i '^www-authenticate:' | grep -io "$2=\"[^\"]*\"" | head -1; }
+same() { [[ -n "$1" && "$1" == "$2" ]] && echo 相同 || echo 不同或缺失; }
+
+echo "A 无账号 入口/设备信息 状态码: $(curl -sS --cacert "$CA" --max-time 15 -o /dev/null -w '%{http_code} ' "$ROOT" -o /dev/null "$INFO")"
+echo "B 两个接口的 realm: $(same "$(field "$ROOT" realm)" "$(field "$INFO" realm)")"
+echo "C 同一接口连续两次的 nonce: $(same "$(field "$INFO" nonce)" "$(field "$INFO" nonce)")"
+echo "D 正确账号 入口 状态码: $(get "$PASS" "$ROOT")"
+echo "E 正确账号 入口返回的版本: $(printf 'digest\nuser = "%s:%s"\n' "$NAME" "$PASS" |
+  curl -K - -sS --cacert "$CA" --max-time 15 "$ROOT" | grep -o 'ver[0-9][0-9]*' | sort -u | tr '\n' ' ')"
+echo "F 正确账号 设备信息（新连接）状态码: $(get "$PASS" "$INFO")"
+echo "G 正确账号 入口后接设备信息（同一连接）状态码: $(get "$PASS" "$ROOT" "$INFO")"
+echo "H 故意错误的密码 入口 状态码: $(get "wrong-$RANDOM" "$ROOT")"
+```
+
+读法：
+
+| 结果 | 判断 |
+| --- | --- |
+| H 为 200 | 入口不校验密码，入口的 200 不能作为账号正确的证据。此时若 E 为空、F 为 401，问题在账号、密码或机身的用户认证设置，与 iPhone 无关 |
+| H 为 401，D 为 200，E 列出版本，F 和 G 都是 200 | 机身和账号都正常，差异在 iPhone 的请求处理。下一步做 iPhone 侧的对照 |
+| H 为 401，D 为 200，F 为 200，G 的第二个为 401 | 同一连接上的第二个受保护请求被拒，指向 nonce 或 `nc` 的处理，Mac 与 iPhone 可能都受影响 |
+| D 为 200 但 E 为空，F 为 401 | 账号被入口接受但没有任何接口权限，查机身的账号和 CCAPI 设置 |
+| B 为“不同” | 两个接口属于不同保护空间，需要分别应答；App 目前的匹配规则不受影响，但要确认系统没有复用入口的认证状态 |
+| C 为“相同” | 机身不是每次请求都换 nonce；配合 G 的结果判断 `nc` 是否相关 |
+
+iPhone 侧的对照（只有在上表指向 iPhone 时才需要，需 Codex 加一个仅 Debug 的开关）：新建一个会话，第一个请求直接发 `GET /ccapi/ver100/deviceinformation`，不先请求入口。得到 200 说明问题出在同一会话多次 Digest 的状态上；仍是 401 说明与请求顺序无关。
+
+#### 建议补的诊断字段（都不含敏感值）
+
+- `discovery-versions`：正文长度、`Content-Type`、顶层是对象还是数组、顶层键数量、是否有以 `ver` 开头的键。
+- `auth-challenge`：`realmSameAsFirst`、`nonceChangedSincePrevious`、`opaqueChangedSincePrevious`（只在内存里比较，不写出原值）。
+- 如果 `URLSessionTaskTransactionMetrics.request` 里能看到系统加的 `Authorization`：只记录 `nc` 的数值、`uri` 是否等于请求路径、其 nonce 是否等于最近一次挑战的 nonce。我不确定系统是否会在这里暴露该头，拿不到就略过。
+
+#### 关于 861a896 的客户端签名
+
+同意构建 19 的处理。真机上机身给的是 MD5 且系统会应答，我当时“系统不应答 SHA-256”的假设不成立；Codex 指出的“重试结果出来前就缓存挑战”也确实是缺陷。保留诊断、去掉签名是对的。
