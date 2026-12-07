@@ -27,6 +27,7 @@ final class AppModel {
             else { stopLiveView() }
         }
     }
+    private(set) var pendingCameraPin: CameraPeerPin?
     var addressText = CameraAddress.initialAddress(
         saved: UserDefaults.standard.string(forKey: CameraAddress.configuredOriginKey),
         paired: (try? CameraTrustProfile.load())?.origin
@@ -140,6 +141,7 @@ final class AppModel {
 
     func connect() async {
         guard phase != .connecting, !isCapturing else { return }
+        pendingCameraPin = nil
         invalidateFollow(reason: "正在连接，建立新照片基线。")
         followState = CameraFollowState()
         stopLiveView()
@@ -227,8 +229,25 @@ final class AppModel {
             guard requestedConnectionID == connectionID else { return }
             client = nil
             phase = .failed
+            if let issue = error as? CameraPairingFailure, case .confirmation(let pin) = issue {
+                pendingCameraPin = pin
+            }
             connectionDetail = [usbIssue, message(from: error)].compactMap { $0 }.joined(separator: "\n")
         }
+    }
+
+    func confirmCameraPin(_ pin: CameraPeerPin) async {
+        guard pendingCameraPin == pin else { return }
+        pendingCameraPin = nil
+        guard let origin = try? CameraAddress.rootURL(from: addressText),
+              origin.host?.lowercased() == pin.origin.host?.lowercased(), origin.scheme == "https",
+              origin.port == (pin.origin.port ?? 443) else {
+            connectionDetail = "地址已更改，请重新连接。"
+            return
+        }
+        do { try pin.confirm(in: .standard) }
+        catch { connectionDetail = error.localizedDescription; return }
+        await connect()
     }
 
     func inspectUSBControls() async {
@@ -948,6 +967,7 @@ final class AppModel {
     }
 
     private func message(from error: Error) -> String {
+        if let pairing = error as? CameraPairingFailure { return pairing.localizedDescription }
         if let usbError = error as? USBLinkError { return usbError.localizedDescription }
         if let ccapi = error as? CCAPIError {
             return ccapi.userMessage

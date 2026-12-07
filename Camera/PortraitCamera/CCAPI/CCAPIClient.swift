@@ -389,6 +389,9 @@ actor CCAPIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch let error as URLError {
+            #if canImport(Security)
+            if let failure = (session.delegate as? CCAPISessionDelegate)?.pairingFailure { throw failure }
+            #endif
             throw Self.map(error)
         } catch is CancellationError {
             throw CCAPIError.cancelled
@@ -544,6 +547,9 @@ actor CCAPIClient {
                 if error.code == .timedOut { trace?.probeTCP() }
             }
             #endif
+            #if canImport(Security)
+            if let failure = (session.delegate as? CCAPISessionDelegate)?.pairingFailure { throw failure }
+            #endif
             throw Self.map(error)
         } catch is CancellationError {
             throw CCAPIError.cancelled
@@ -601,6 +607,9 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
     // Configured before the session is created. Each session is restricted to one camera origin.
     fileprivate var cameraTrust: CameraTrustProfile?
     fileprivate var cameraLogin: CameraDigestLogin?
+    private let decisionLock = NSLock()
+    private var failure: CameraPairingFailure?
+    fileprivate var pairingFailure: CameraPairingFailure? { decisionLock.withLock { failure } }
 
     #if DEBUG
     fileprivate var trace: CameraConnectionTrace?
@@ -643,14 +652,16 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
         let disposition: URLSession.AuthChallengeDisposition
         let label: String
         if isTrust, let cameraTrust {
-            let accepted = space.protocol?.lowercased() == "https" && space.serverTrust.map {
-                cameraTrust.accepts($0, host: space.host, port: space.port, rejected: { trustError = $0 })
-            } == true
-            if accepted, let trust = space.serverTrust {
+            do {
+                guard space.protocol?.lowercased() == "https", let trust = space.serverTrust else {
+                    throw CameraPairingFailure.unverified
+                }
+                try cameraTrust.verify(trust, host: space.host, port: space.port, sslError: { trustError = $0 })
                 credential = URLCredential(trust: trust)
                 disposition = .useCredential
                 label = "useCredential"
-            } else {
+            } catch {
+                decisionLock.withLock { failure = (error as? CameraPairingFailure) ?? .unverified }
                 disposition = .cancelAuthenticationChallenge
                 label = "cancelAuthenticationChallenge"
             }

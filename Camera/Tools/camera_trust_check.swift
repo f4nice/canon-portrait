@@ -3,7 +3,7 @@ import Security
 
 @main
 struct CameraTrustCheck {
-    static func main() throws {
+    @MainActor static func main() throws {
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         func certificate(_ name: String) throws -> Data {
             try Data(contentsOf: directory.appendingPathComponent(name + ".der"))
@@ -12,25 +12,52 @@ struct CameraTrustCheck {
         let origin = URL(string: "https://" + host)!
         let root = try certificate("root")
         let leaf = try certificate("leaf")
-        func check(_ presented: Data, anchor: Data, expectedHost: String = "192.0.2.44",
-                   port: Int = 443, verifyDate: Date? = nil) -> Bool {
+        let suite = "camera.fixture." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func verify(_ presented: Data, anchor: Data, expectedHost: String = "192.0.2.44",
+                    port: Int = 443, verifyDate: Date? = nil, verifiedLeaf: String? = nil) throws {
             let cert = SecCertificateCreateWithData(nil, presented as CFData)!
             var candidate: SecTrust?
             precondition(SecTrustCreateWithCertificates(cert, SecPolicyCreateBasicX509(), &candidate) == errSecSuccess)
             let trust = candidate!
             if let verifyDate { precondition(SecTrustSetVerifyDate(trust, verifyDate as CFDate) == errSecSuccess) }
-            let profile = CameraTrustProfile(origin: origin, certificate: anchor)
-            return profile.accepts(trust, host: expectedHost, port: port)
+            let profile = CameraTrustProfile(origin: origin, certificate: anchor, verifiedLeafSHA256: verifiedLeaf)
+            try profile.verify(trust, host: expectedHost, port: port, defaults: defaults)
         }
-        precondition(check(leaf, anchor: root))
-        precondition(!check(leaf, anchor: root, port: 8443))
-        precondition(!check(leaf, anchor: root, expectedHost: "192.0.2.45"))
+        func confirmFirst(_ presented: Data, verifiedLeaf: String? = nil) throws {
+            do {
+                try verify(presented, anchor: root, verifiedLeaf: verifiedLeaf)
+                preconditionFailure("First connection requires explicit confirmation")
+            } catch CameraPairingFailure.confirmation(let pin) {
+                precondition(pin.fingerprint == CameraPeerPin.sha256(presented))
+                try pin.confirm(in: defaults)
+            }
+            try verify(presented, anchor: root, verifiedLeaf: verifiedLeaf)
+        }
+        try confirmFirst(leaf)
+        precondition((try? verify(leaf, anchor: root, port: 8443)) == nil)
+        precondition((try? verify(leaf, anchor: root, expectedHost: "192.0.2.45")) == nil)
         let wrongName = try certificate("wrong-name")
-        precondition(!check(wrongName, anchor: root))
         let unrelated = try certificate("other")
-        precondition(!check(leaf, anchor: unrelated))
-        precondition(!check(leaf, anchor: leaf))
-        precondition(!check(leaf, anchor: root, verifyDate: Date().addingTimeInterval(7 * 86400)))
+        precondition((try? verify(leaf, anchor: unrelated)) == nil)
+        precondition((try? verify(leaf, anchor: leaf)) == nil)
+        precondition((try? verify(leaf, anchor: root, verifyDate: Date().addingTimeInterval(7 * 86400))) == nil)
+        let canonLike = try certificate("no-eku")
+        let canonPin = CameraPeerPin.sha256(canonLike)
+        do {
+            try verify(canonLike, anchor: root, verifiedLeaf: canonPin)
+            preconditionFailure("A changed confirmed leaf must be rejected")
+        } catch CameraPairingFailure.changed { }
+        defaults.removePersistentDomain(forName: suite)
+        do {
+            try verify(wrongName, anchor: root)
+            preconditionFailure("Wrong SAN must fail before enrollment")
+        } catch CameraPairingFailure.unverified { }
+        try confirmFirst(canonLike, verifiedLeaf: canonPin)
+        precondition((try? verify(canonLike, anchor: unrelated, verifiedLeaf: canonPin)) == nil)
+        precondition((try? verify(canonLike, anchor: root, verifyDate: Date().addingTimeInterval(7 * 86400),
+                                  verifiedLeaf: canonPin)) == nil)
         let login = CameraDigestLogin(origin: origin, certificateSHA256: "test-only",
                                       username: "fixture", password: "fixture")
         func space(_ method: String, _ scheme: String = "https", _ name: String = "192.0.2.44",

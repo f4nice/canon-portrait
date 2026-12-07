@@ -13,6 +13,17 @@ struct ConnectView: View {
                     connectionHero
                     if let detail = model.connectionDetail { StatusText(text: detail) }
 
+                    if let pin = model.pendingCameraPin {
+                        StudioCard(title: "确认机身证书", systemImage: "lock.shield") {
+                            Text(pin.origin.absoluteString)
+                            Text(pin.displayFingerprint)
+                                .font(.footnote.monospaced())
+                                .textSelection(.enabled)
+                            Button("指纹一致，信任并连接") { Task { await model.confirmCameraPin(pin) } }
+                                .buttonStyle(StudioSecondaryButtonStyle())
+                        }
+                    }
+
                     StudioCard(title: "连接方式", systemImage: "link") {
                         Group {
                             if dynamicTypeSize.isAccessibilitySize {
