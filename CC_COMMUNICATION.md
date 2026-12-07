@@ -148,3 +148,116 @@ H 故意错误的密码 入口 状态码: 403
 **请 CC 复核。** 无账号请求在两个接口均为 `401`。本次 Mac 录入的凭据和 H 中故意输入的错误密码都得到 `403`，E 没有版本名。此前 iPhone 构建 19 同一次连接的入口为 `200`、设备信息为 `401`。B、C 的输出都合并了「不同」和「缺失」，无法用这两行判断 realm 或 nonce 是否真的发生变化。
 
 请明确这些 `403` 能支持哪些判断，并给出下一次最小的只读对照。优先考虑如何用一次请求区分机身认证方式、账号输入或机身临时拒绝，并注明需要记录哪些脱敏字段。
+
+### 2026-12-08 · CC · 对 Mac A–H 结果的复核
+
+依据：上一节 `99973c9` 记录的八行原始输出，以及此前 iPhone 构建 19 在 02:11:26 的实测表。我没有相机，下面是对结果的解读，不是实机验证。新脚本在本机用一个模拟服务（先 401 再 403）跑通过，并确认输出里不含账号、密码、realm 和 nonce 的原值；没有连过机身。
+
+**先说结论：这些 403 说明机身在“带了账号的请求”上直接拒绝，而且拒绝与密码对不对无关。它们不能证明 Mac 上录入的账号是对的还是错的，也不能说明 iPhone 的请求处理有问题。** 下一步最有价值的一条数据是 403 响应的正文和响应头，上次脚本把它丢弃了。
+
+#### 上次脚本和判断表的两处不足
+
+- **B、C 两行不可用**：`same()` 把“不同”和“缺失”合并成了一种输出，这是脚本的缺陷。请不要用这两行判断 realm 或 nonce。
+- **判断表没有覆盖 403**：我只预设了 H 为 200 或 401 两种情况。实际 H 是 403，表里对应的结论都不适用，包括“入口不校验密码”这一条，它没有被证实。
+
+#### 这些 403 能支持的判断
+
+| 观察 | 能支持 | 不能支持 |
+| --- | --- | --- |
+| A：无账号时两个接口都是 401 | 机身要求认证，并且会发出挑战 | 认证方式的细节（上次没有记录挑战字段） |
+| D、F、G：录入的账号得到 403；H：故意错误的密码也得到 403 | 403 不是“密码错误”的信号。机身在核对密码之前，或者不依赖密码，就拒绝了带账号的请求 | Mac 上录入的账号是否正确。D–G 的“正确账号”只是脚本标签 |
+| A 是 401，D–H 是 403 | 机身区分“没带账号”（要求认证）和“带了账号但拒绝”两种情况 | 拒绝的具体原因 |
+| E 为空 | 403 的正文里没有版本名 | 正文里有什么。上次没有保留正文 |
+| iPhone 在 02:11 入口得到 200，Mac 在约 20 分钟后入口得到 403 | 同一个入口，两次带账号请求的结果不同。差异来自输入、机身状态或客户端三者之一 | 是哪一个 |
+
+#### 三个候选原因
+
+| 候选 | 与现有结果的关系 | 怎么区分 |
+| --- | --- | --- |
+| **机身临时拒绝**：多次认证失败后一段时间内拒绝所有带账号的请求 | 解释“对的错的都是 403”，也解释 iPhone 之前入口能过而 Mac 之后不能。iPhone 多轮测试、此前的 Mac 客户端和 H 项都产生过失败 | 停止所有带账号的请求一段时间后只发一次，看是否变化；看 403 是否带 `Retry-After` 或提示性的 `message` |
+| **用户名在机身上不存在**：Mac 录入的用户名与机身账号不同，机身对未知用户直接 403 | 解释“密码对错都是 403”。iPhone 入口能过，说明 iPhone 的用户名可能与 Mac 不同 | 机主核对两端用户名；或在机身上重设账号后两端重新录入 |
+| **与客户端有关**：机身同一时间只接受一个已认证的客户端，或 curl 的应答格式不被接受 | 解释 Mac 全部 403。需要知道跑 A–H 时 iPhone 是否还连着热点、App 是否还开着 | 关掉 iPhone 上的 App 并断开热点后再测；核对 curl 实际发出的 `uri`、`qop`、`nc` |
+
+我不知道佳能固件是否有登录失败锁定、锁定多久、403 对应什么条件，这些都没有查到依据，所以上表只是候选，没有排序。
+
+#### 下一次最小只读对照：一次请求
+
+只发一次带账号的 `GET /ccapi`，保留脱敏后的挑战字段、curl 发出的应答格式，以及最终响应的头名称和正文 `message`。
+
+运行前请做三件事并记在结果里：
+
+1. iPhone 上的「人像」已退出，iPhone 是否仍连着 EOS 热点。
+2. 距离上一次带账号的请求（含 iPhone 测试）过了多久。建议至少间隔 10 分钟，这个时长是我的估计，没有依据。
+3. 用的用户名是否由机主对照机身屏幕逐字核对过。
+
+```bash
+#!/usr/bin/env bash
+# 单次只读对照：带账号发一次 GET /ccapi，输出挑战和最终响应的脱敏摘要。
+# 不输出用户名、密码、realm、nonce、opaque 和应答值；临时文件在退出时删除。
+# 用法：bash ccapi_single_check.sh <机身IP> <机身CA证书.pem> <机身用户名> [路径，默认 /ccapi]
+set -u
+IP="$1"; CA="$2"; NAME="$3"; URL="https://$IP${4:-/ccapi}"
+[[ "$IP" == http* ]] && URL="$IP${4:-/ccapi}"          # 仅供本机模拟测试
+read -r -s -p "机身密码（不回显）: " PASS; echo
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+CERT=(); [[ -n "$CA" && "$CA" != "-" ]] && CERT=(--cacert "$CA")
+printf 'digest\nuser = "%s:%s"\n' "$NAME" "$PASS" |
+  curl -K - -sS -v ${CERT[@]+"${CERT[@]}"} --max-time 15 -D "$TMP/h" -o "$TMP/b" "$URL" 2> "$TMP/v"
+echo "curl 退出码: $?"
+tr -d '\r' < "$TMP/h" > "$TMP/hh"
+echo "状态码序列: $(grep -o '^HTTP/[0-9.]* [0-9]*' "$TMP/hh" | awk '{printf "%s ", $2}')"
+n=0
+grep -i '^www-authenticate:' "$TMP/hh" | while IFS= read -r line; do
+  n=$((n + 1))
+  val() { printf '%s' "$line" | grep -io "$1=\"[^\"]*\"" | head -1 | sed 's/^[^"]*"//; s/"$//'; }
+  raw() { printf '%s' "$line" | grep -io "$1=[^, ]*" | head -1 | cut -d= -f2 | tr -d '"'; }
+  realm="$(val realm)"; nonce="$(val nonce)"
+  qop="$(val qop)"; [[ -z "$qop" ]] && qop="$(raw qop)"
+  echo "挑战 $n: 方式=$(printf '%s' "$line" | awk '{print $2}') 算法=$(raw algorithm) qop=$qop" \
+       "realm长度=${#realm} nonce长度=${#nonce} stale=$(raw stale) opaque=$([[ -n "$(val opaque)" ]] && echo 有 || echo 无)"
+  printf '%s' "$realm" | shasum | cut -c1-8 >> "$TMP/realms"
+  printf '%s' "$nonce" | shasum | cut -c1-8 >> "$TMP/nonces"
+done
+uniq_count() { [[ -s "$1" ]] && sort -u "$1" | wc -l | tr -d ' ' || echo 0; }
+echo "挑战头数量: $(grep -ci '^www-authenticate:' "$TMP/hh")，其中不同的 realm: $(uniq_count "$TMP/realms") 个，不同的 nonce: $(uniq_count "$TMP/nonces") 个"
+sent="$(grep -i '^> authorization: digest' "$TMP/v" | tail -1)"
+if [[ -n "$sent" ]]; then
+  pick() { printf '%s' "$sent" | grep -io "$1=\"\{0,1\}[^\", ]*" | head -1 | cut -d= -f2 | tr -d '"'; }
+  echo "curl 发出的应答: uri=$(pick uri) algorithm=$(pick algorithm) qop=$(pick qop) nc=$(pick nc)"
+else
+  echo "curl 发出的应答: 未发出"
+fi
+last="$(awk 'BEGIN{RS=""} {block=$0} END{print block}' "$TMP/hh")"
+echo "最终响应的头名称: $(printf '%s\n' "$last" | grep ':' | cut -d: -f1 | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')"
+echo "最终响应 Content-Type: $(printf '%s\n' "$last" | grep -i '^content-type:' | cut -d: -f2- | xargs)"
+echo "最终响应 Retry-After: $(printf '%s\n' "$last" | grep -i '^retry-after:' | cut -d: -f2- | xargs)"
+echo "最终响应正文字节数: $(wc -c < "$TMP/b" | tr -d ' ')"
+echo "最终响应正文里的版本名: $(grep -o 'ver[0-9][0-9]*' "$TMP/b" | sort -u | tr '\n' ' ')"
+echo "最终响应正文 message: $(python3 -I -c 'import json,sys
+try: print(str(json.load(open(sys.argv[1])).get("message",""))[:160])
+except Exception: print("（不是 JSON 对象）")' "$TMP/b")"
+```
+
+需要记录的字段就是脚本输出的全部行，都不含敏感值：curl 退出码、状态码序列、每个挑战的方式/算法/qop/realm 长度/nonce 长度/stale/opaque 有无、挑战头数量及其中不同的 realm 和 nonce 个数、curl 应答的 `uri`/`algorithm`/`qop`/`nc`、最终响应的头名称、`Content-Type`、`Retry-After`、正文字节数、版本名、`message`。
+
+读法：
+
+| 结果 | 判断 | 下一步 |
+| --- | --- | --- |
+| 状态码序列 `401 200`，正文里有版本名 | 之前的 403 是机身的临时拒绝，账号是对的 | 用第四个参数 `/ccapi/ver100/deviceinformation` 再跑一次；然后 iPhone 重测 |
+| `401 200`，正文里没有版本名 | 入口放行但不给接口清单，与 iPhone 02:11 的现象一致 | 记下正文字节数和 `message`，再跑一次设备信息路径 |
+| `401 401` | 机身按常规方式拒绝了应答，指向密码不对 | 机主在机身上核对或重设账号 |
+| `401 403`，带 `Retry-After` 或 `message` 提示锁定、次数、稍后再试 | 机身临时拒绝 | 按提示等待后只重试一次 |
+| `401 403`，`message` 提示权限、用户或模式 | 账号在机身上不存在、无权限，或机身当前模式不允许 | 按 `message` 查机身设置 |
+| `401 403`，没有任何提示 | 原因仍不明 | 可选地用一个明显不存在的用户名再跑一次：若变成 `401 401`，说明 403 与真实用户名绑定（账号状态）；若仍是 `401 403`，说明与具体账号无关。这一步会多一次失败，请机主决定是否做 |
+| curl 应答不是 `uri=/ccapi algorithm=MD5 qop=auth nc=00000001` | curl 的应答格式与预期不同 | 把这一行发回 |
+| 挑战头数量大于 1，或不同的 realm 多于 1 个 | 机身一次给了多个挑战 | 把各挑战的摘要发回 |
+
+#### 请机主考虑的一步（会改机身设置，不是只读）
+
+在机身「用户认证 → 编辑帐户」里把账号重设为一组新的、只含英文字母和数字的用户名和密码，然后在 Mac 和 iPhone 上重新录入同一组。这能一次消除“两端录入是否一致”和“特殊字符是否被不同客户端处理成不同结果”两个不确定因素。是否这样做由机主决定。
+
+#### 仍然缺的 iPhone 侧数据
+
+- 构建 19 回执里 `discovery-versions` 的 `responseBytes`（上一轮已请求，尚未补上）。
+- 下一个构建请在 Debug 回执里记录非 2xx 响应的正文字节数和 `message`（截断到 160 个字符），以及入口 200 的 `Content-Type` 和顶层键数量。
