@@ -289,6 +289,11 @@ actor CCAPIClient {
                     timeout: 8
                 )
                 let parsed = try CCAPIParsing.setting(from: result.data)
+                #if DEBUG && canImport(Security)
+                (session.delegate as? CCAPISessionDelegate)?.trace?.event(
+                    "setting-read", ["path": "/ccapi/\(version)/shooting/settings/\(name)",
+                                     "status": result.status, "value": parsed.value])
+                #endif
                 return CCAPISetting(name: name, version: version, value: parsed.value, ability: parsed.ability)
             } catch let error as CCAPIError {
                 lastError = error
@@ -478,6 +483,11 @@ actor CCAPIClient {
                     lastError = .notCCAPI
                     continue
                 }
+                #if DEBUG && canImport(Security)
+                (session.delegate as? CCAPISessionDelegate)?.trace?.event(
+                    "device-read", ["path": "/ccapi/\(version)/deviceinformation", "status": info.status,
+                                    "model": device.productName ?? ""])
+                #endif
                 if let battery = try? await perform(
                     session: session,
                     root: root,

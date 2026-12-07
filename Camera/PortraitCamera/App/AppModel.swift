@@ -27,7 +27,10 @@ final class AppModel {
             else { stopLiveView() }
         }
     }
-    var addressText: String = CameraAddress.commonExample
+    var addressText = CameraAddress.initialAddress(
+        saved: UserDefaults.standard.string(forKey: CameraAddress.configuredOriginKey),
+        paired: (try? CameraTrustProfile.load())?.origin
+    )
     var preferredLink: CameraLink = .automatic
     private(set) var activeLink: CameraLink?
     private var usb: USBCameraSession?
@@ -194,6 +197,8 @@ final class AppModel {
         connectionDetail = "正在验证 Wi-Fi 相机的 CCAPI 地址…"
         do {
             let root = try CameraAddress.rootURL(from: addressText)
+            // Remember the submitted origin even when discovery times out.
+            UserDefaults.standard.set(CameraAddress.displayString(for: root), forKey: CameraAddress.configuredOriginKey)
             let connected = try await CCAPIClient.connect(root: root)
             let newDevice = await connected.device()
             let newSettings = await connected.currentSettings()

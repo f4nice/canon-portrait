@@ -59,7 +59,7 @@ struct ConnectView: View {
                             .disabled(model.isConnected || model.phase == .connecting)
                             .onSubmit { Task { await model.connect() } }
 
-                        Button("填入常见热点地址") { model.useCommonAddress() }
+                        Button("填入 HTTP 示例（8080）") { model.useCommonAddress() }
                             .buttonStyle(StudioSecondaryButtonStyle())
                             .disabled(model.isConnected || model.phase == .connecting)
 

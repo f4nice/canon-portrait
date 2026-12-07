@@ -5,6 +5,13 @@ enum CameraAddress {
     /// Address used in Canon's own CCAPI examples. Cameras acting as a Wi-Fi access point often use it; the camera screen wins if it shows something else.
     static let commonExample = "http://192.168.1.2:8080"
 
+    static let configuredOriginKey = "camera.ccapi.configuredOrigin"
+
+    static func initialAddress(saved: String?, paired: URL?) -> String {
+        if let saved, let root = try? rootURL(from: saved) { return displayString(for: root) }
+        return paired.map(displayString(for:)) ?? ""
+    }
+
     static func rootURL(from raw: String) throws -> URL {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { throw CCAPIError.invalidAddress }
