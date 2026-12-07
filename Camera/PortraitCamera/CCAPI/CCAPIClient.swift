@@ -513,10 +513,20 @@ actor CCAPIClient {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw CCAPIError.unexpectedResponse }
+            #if DEBUG && canImport(Security)
+            if path == "/ccapi", let delegate = session.delegate as? CCAPISessionDelegate {
+                session.delegateQueue.addOperation { delegate.finishDiscovery(["status": http.statusCode]) }
+            }
+            #endif
             return (http.statusCode, data)
         } catch let error as CCAPIError {
             throw error
         } catch let error as URLError {
+            #if DEBUG && canImport(Security)
+            if path == "/ccapi", let delegate = session.delegate as? CCAPISessionDelegate {
+                session.delegateQueue.addOperation { delegate.finishDiscovery(["urlError": error.code.rawValue]) }
+            }
+            #endif
             throw Self.map(error)
         } catch is CancellationError {
             throw CCAPIError.cancelled
@@ -539,6 +549,9 @@ actor CCAPIClient {
             delegate.cameraTrust = profile
             delegate.cameraLogin = try CameraDigestLogin.load(for: profile)
         }
+        #if DEBUG
+        delegate.beginDiagnostics(root: root)
+        #endif
         #endif
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
@@ -572,6 +585,45 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
     fileprivate var cameraTrust: CameraTrustProfile?
     fileprivate var cameraLogin: CameraDigestLogin?
 
+    #if DEBUG
+    // Written only for this paired camera in development builds. No headers, credentials or bodies.
+    private var receipt: [String: Any] = [:]
+
+    fileprivate func beginDiagnostics(root: URL) {
+        guard cameraTrust != nil, let host = root.host else { return }
+        receipt = ["attempt": UUID().uuidString, "started": Date().timeIntervalSince1970,
+                   "host": host, "port": root.port ?? 443, "rootInstalled": true,
+                   "loginProvisioned": cameraLogin != nil]
+        record([:])
+    }
+
+    fileprivate func finishDiscovery(_ fields: [String: Any]) {
+        record(fields.merging(["finished": Date().timeIntervalSince1970]) { _, new in new })
+    }
+
+    // After initialization, all callbacks run on the session's serial delegate queue.
+    private func record(_ fields: [String: Any]) {
+        guard !receipt.isEmpty, receipt["finished"] == nil || fields["transactions"] != nil else { return }
+        receipt.merge(fields) { _, new in new }
+        guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+              let data = try? JSONSerialization.data(withJSONObject: receipt) else { return }
+        try? data.write(to: dir.appendingPathComponent("camera-discovery.json"), options: .atomic)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard task.originalRequest?.url?.path == "/ccapi" else { return }
+        let transactions: [[String: Any]] = metrics.transactionMetrics.map { metric in
+            var result: [String: Any] = ["proxy": metric.isProxyConnection, "reused": metric.isReusedConnection,
+                                         "connectStart": metric.connectStartDate != nil, "connectEnd": metric.connectEndDate != nil,
+                                         "tlsStart": metric.secureConnectionStartDate != nil, "tlsEnd": metric.secureConnectionEndDate != nil,
+                                         "requestStart": metric.requestStartDate != nil, "responseStart": metric.responseStartDate != nil]
+            if let response = metric.response as? HTTPURLResponse { result["status"] = response.statusCode }
+            return result
+        }
+        record(["transactions": transactions])
+    }
+    #endif
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
@@ -579,6 +631,11 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
             urlSession(session, didReceive: challenge, completionHandler: completionHandler)
             return
         }
+        #if DEBUG
+        if task.originalRequest?.url?.path == "/ccapi" {
+            record(["httpAuthChallenge": space.authenticationMethod, "previousFailures": challenge.previousFailureCount])
+        }
+        #endif
         if let credential = cameraLogin?.credential(for: space, failures: challenge.previousFailureCount) {
             completionHandler(.useCredential, credential)
         } else {
@@ -593,11 +650,21 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
             completionHandler(.performDefaultHandling, nil)
             return
         }
+        #if DEBUG
+        record(["serverTrustChallenge": true])
+        #endif
         guard space.protocol?.lowercased() == "https", let trust = space.serverTrust,
-              cameraTrust.accepts(trust, host: space.host, port: space.port) else {
+              cameraTrust.accepts(trust, host: space.host, port: space.port, rejected: { code in
+                  #if DEBUG
+                  self.record(["appleTrustError": code])
+                  #endif
+              }) else {
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
+        #if DEBUG
+        record(["trustAccepted": true])
+        #endif
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
     #endif

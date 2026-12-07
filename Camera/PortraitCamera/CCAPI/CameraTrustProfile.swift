@@ -34,15 +34,19 @@ struct CameraTrustProfile: Decodable {
         origin.host?.lowercased() == host.lowercased() && (origin.port ?? 443) == port
     }
 
-    func accepts(_ trust: SecTrust, host: String, port: Int) -> Bool {
+    func accepts(_ trust: SecTrust, host: String, port: Int, rejected: (Int) -> Void = { _ in }) -> Bool {
         guard matches(host: host, port: port),
               let anchor = SecCertificateCreateWithData(nil, certificate as CFData),
               SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
               SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
-              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
-              SecTrustEvaluateWithError(trust, nil),
-              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess else { return false }
+        var error: CFError?
+        guard SecTrustEvaluateWithError(trust, &error) else {
+            if let error { rejected(CFErrorGetCode(error)) }
+            return false
+        }
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
               chain.count >= 2, let last = chain.last else { return false }
         return (SecCertificateCopyData(last) as Data) == certificate
     }
