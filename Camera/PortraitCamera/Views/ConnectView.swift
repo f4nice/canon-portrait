@@ -5,6 +5,9 @@ struct ConnectView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showingConnectionHelp = false
     @State private var showingCameraLogin = false
+    #if DEBUG
+    @AppStorage(CCAPIClient.skipLoginDefaultsKey) private var skipCameraLogin = false
+    #endif
 
     var body: some View {
         @Bindable var form = model
@@ -76,6 +79,12 @@ struct ConnectView: View {
                             }
                             .disabled(model.isConnected || model.phase == .connecting)
                             .onSubmit { Task { await model.connect() } }
+
+                        #if DEBUG
+                        Toggle("连接时不加载机身账号（调试）", isOn: $skipCameraLogin)
+                            .accessibilityIdentifier("camera.debugSkipLogin")
+                            .disabled(model.isConnected || model.phase == .connecting)
+                        #endif
 
                         Button("填入 HTTP 示例（8080）") { model.useCommonAddress() }
                             .buttonStyle(StudioSecondaryButtonStyle())

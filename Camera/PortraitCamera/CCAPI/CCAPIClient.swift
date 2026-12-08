@@ -25,6 +25,11 @@ actor CCAPIClient {
     private var legacyCaptureInProgress = false
     private var shutterInFlight = false
 
+    fileprivate static let deviceInformationPath = "/ccapi/ver100/deviceinformation"
+    #if DEBUG
+    static let skipLoginDefaultsKey = "camera.debugSkipLogin"
+    #endif
+
     static func connect(root: URL) async throws -> CCAPIClient {
         let session = try makeSession(for: root)
         do {
@@ -37,8 +42,24 @@ actor CCAPIClient {
 
     /// Allows an isolated URLProtocol session in transport checks.
     static func connect(root: URL, session: URLSession) async throws -> CCAPIClient {
-        let versions = try await discoverVersions(session: session, root: root)
-        let device = try await fetchDevice(session: session, root: root, versions: versions)
+        var device: CCAPIDevice
+        do {
+            device = try await fetchDevice(session: session, root: root)
+        } catch {
+            #if DEBUG && canImport(Security)
+            (session.delegate as? CCAPISessionDelegate)?.trace?.endDiscovery(
+                ["path": deviceInformationPath, "result": "device-read-failed"])
+            #endif
+            throw error
+        }
+
+        // The device endpoint is authoritative; the entry point only advertises capabilities.
+        let versions = await discoverVersions(session: session, root: root)
+        if !Task.isCancelled, let battery = try? await perform(
+            session: session, root: root, path: "/ccapi/ver100/devicestatus/battery", method: "GET", timeout: 5
+        ), (200...299).contains(battery.status) {
+            device.batteryLevel = CCAPIParsing.batteryLevel(from: battery.data)
+        }
         return CCAPIClient(root: root, versions: versions, session: session, deviceInfo: device)
     }
 
@@ -436,91 +457,53 @@ actor CCAPIClient {
         return components.url
     }
 
-    private static func discoverVersions(session: URLSession, root: URL) async throws -> [String] {
-        let rootResult = try await perform(session: session, root: root, path: "/ccapi", method: "GET", timeout: 18)
-        if (200...299).contains(rootResult.status) {
-            let parsed = CCAPIParsing.versions(in: rootResult.data)
+    private static func discoverVersions(session: URLSession, root: URL) async -> [String] {
+        let fallback = ["ver100"]
+        #if DEBUG && canImport(Security)
+        let trace = (session.delegate as? CCAPISessionDelegate)?.trace
+        #endif
+
+        do {
+            let result = try await perform(session: session, root: root, path: "/ccapi", method: "GET", timeout: 18)
+            let advertised = (200...299).contains(result.status) ? CCAPIParsing.versions(in: result.data) : []
+            let versions = advertised.contains("ver100") ? advertised : advertised + fallback
             #if DEBUG && canImport(Security)
-            (session.delegate as? CCAPISessionDelegate)?.trace?.event(
-                "discovery-versions", ["versions": parsed, "responseBytes": rootResult.data.count])
+            let object = (try? JSONSerialization.jsonObject(with: result.data)) as? [String: Any]
+            let fields: [String: Any] = ["path": "/ccapi", "status": result.status, "versions": advertised,
+                                         "effectiveVersions": versions, "responseBytes": result.data.count,
+                                         "topLevelKeyCount": object?.count ?? 0]
+            trace?.event("discovery-versions", fields)
+            trace?.endDiscovery(["path": "/ccapi", "status": result.status])
             #endif
-            if !parsed.isEmpty { return parsed }
-        } else if rootResult.status == 401 || rootResult.status == 403 {
-            throw CCAPIError.unauthorized
+            return versions
+        } catch {
+            #if DEBUG && canImport(Security)
+            trace?.event("discovery-versions", ["path": "/ccapi", "result": "request-failed",
+                                              "versions": [], "effectiveVersions": fallback])
+            trace?.endDiscovery(["path": "/ccapi", "result": "optional-discovery-failed"])
+            #endif
+            return fallback
         }
-        var found: [String] = []
-        var rejectedLogin = false
-        for candidate in ["ver130", "ver120", "ver110", "ver100"] {
-            let probe: (status: Int, data: Data)
-            do {
-                probe = try await perform(session: session, root: root, path: "/ccapi/\(candidate)/deviceinformation",
-                                          method: "GET", timeout: 5)
-            } catch let error as CCAPIError {
-                switch error {
-                case .localNetworkDenied, .addressNotPaired, .cancelled: throw error
-                default: continue
-                }
-            } catch {
-                // A TLS pairing error applies to the entire origin, not one CCAPI version.
-                throw error
-            }
-            if (200...299).contains(probe.status) {
-                found.append(candidate)
-            } else if probe.status == 401 || probe.status == 403 {
-                rejectedLogin = true
-            }
-        }
-        if found.isEmpty { throw rejectedLogin ? CCAPIError.unauthorized : CCAPIError.notCCAPI }
-        return found
     }
 
-    private static func fetchDevice(session: URLSession, root: URL, versions: [String]) async throws -> CCAPIDevice {
-        var lastError: CCAPIError = .notCCAPI
-        for version in versions {
-            do {
-                let info = try await perform(
-                    session: session,
-                    root: root,
-                    path: "/ccapi/\(version)/deviceinformation",
-                    method: "GET",
-                    timeout: 6
-                )
-                guard (200...299).contains(info.status) else {
-                    if info.status == 401 || info.status == 403 { throw CCAPIError.unauthorized }
-                    lastError = .requestFailed(status: info.status, message: CCAPIParsing.message(in: info.data))
-                    continue
-                }
-                var device = CCAPIParsing.device(from: info.data)
-                guard [device.productName, device.firmwareVersion].compactMap({ $0 }).contains(where: {
-                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                }) else {
-                    lastError = .notCCAPI
-                    continue
-                }
-                #if DEBUG && canImport(Security)
-                (session.delegate as? CCAPISessionDelegate)?.trace?.event(
-                    "device-read", ["path": "/ccapi/\(version)/deviceinformation", "status": info.status,
-                                    "model": device.productName ?? ""])
-                #endif
-                if let battery = try? await perform(
-                    session: session,
-                    root: root,
-                    path: "/ccapi/\(version)/devicestatus/battery",
-                    method: "GET",
-                    timeout: 5
-                ), (200...299).contains(battery.status) {
-                    device.batteryLevel = CCAPIParsing.batteryLevel(from: battery.data)
-                }
-                return device
-            } catch let error as CCAPIError {
-                lastError = error
-                switch error {
-                case .unauthorized, .cancelled, .localNetworkDenied, .addressNotPaired: throw error
-                default: break
-                }
-            }
+    private static func fetchDevice(session: URLSession, root: URL) async throws -> CCAPIDevice {
+        let info = try await perform(session: session, root: root, path: deviceInformationPath, method: "GET", timeout: 18)
+        switch info.status {
+        case 200...299: break
+        case 401, 403: throw CCAPIError.unauthorized
+        case 404: throw CCAPIError.notCCAPI
+        default: throw CCAPIError.requestFailed(status: info.status, message: CCAPIParsing.message(in: info.data))
         }
-        throw lastError
+
+        let device = CCAPIParsing.device(from: info.data)
+        guard [device.productName, device.firmwareVersion].compactMap({ $0 }).contains(where: {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) else { throw CCAPIError.notCCAPI }
+        #if DEBUG && canImport(Security)
+        (session.delegate as? CCAPISessionDelegate)?.trace?.event(
+            "device-read", ["path": deviceInformationPath, "status": info.status, "model": device.productName ?? ""])
+        #endif
+        return device
     }
 
     private static func perform(
@@ -546,19 +529,27 @@ actor CCAPIClient {
             let (data, response) = try await load(request, session: session)
             guard let http = response as? HTTPURLResponse else { throw CCAPIError.unexpectedResponse }
             #if DEBUG && canImport(Security)
-            trace?.event("response", ["url": url.absoluteString, "status": http.statusCode])
-            if path == "/ccapi" { trace?.endDiscovery(["status": http.statusCode]) }
+            var fields: [String: Any] = ["url": url.absoluteString, "path": path, "status": http.statusCode]
+            if path == deviceInformationPath || path == "/ccapi" {
+                fields["responseBytes"] = data.count
+                if !(200...299).contains(http.statusCode), let message = CCAPIParsing.message(in: data) {
+                    let login = (session.delegate as? CCAPISessionDelegate)?.cameraLogin
+                    let secrets = [login?.username, login?.password].compactMap { $0 }.filter { !$0.isEmpty }
+                    fields["message"] = secrets.contains(where: { message.contains($0) })
+                        ? "<omitted>" : String(message.prefix(160))
+                }
+            }
+            trace?.event("response", fields)
             #endif
             return (http.statusCode, data)
         } catch let error as CCAPIError {
             throw error
         } catch let error as URLError {
             #if DEBUG && canImport(Security)
-            trace?.event("request-error", CameraConnectionTrace.errorFields(error as NSError))
-            if path == "/ccapi" {
-                trace?.endDiscovery(["urlError": error.code.rawValue])
-                if error.code == .timedOut { trace?.probeTCP() }
-            }
+            var fields = CameraConnectionTrace.errorFields(error as NSError)
+            fields["path"] = path
+            trace?.event("request-error", fields)
+            if path == deviceInformationPath && error.code == .timedOut { trace?.probeTCP() }
             #endif
             throw failure(for: error, session: session)
         } catch is CancellationError {
@@ -600,10 +591,17 @@ actor CCAPIClient {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let delegate = CCAPISessionDelegate()
         #if canImport(Security)
+        #if DEBUG
+        let skipLogin = UserDefaults.standard.bool(forKey: skipLoginDefaultsKey)
+        #endif
         if root.scheme?.lowercased() == "https", let host = root.host, let profile = try CameraTrustProfile.load() {
             if profile.matches(host: host, port: root.port ?? 443) {
                 delegate.cameraTrust = profile
+                #if DEBUG
+                if !skipLogin { delegate.cameraLogin = try CameraDigestLogin.load(for: profile) }
+                #else
                 delegate.cameraLogin = try CameraDigestLogin.load(for: profile)
+                #endif
             } else {
                 // The typed address has no pairing. Name the paired one if the certificate is then rejected.
                 delegate.pairedElsewhere = CameraAddress.displayString(for: profile.origin)
@@ -611,6 +609,7 @@ actor CCAPIClient {
         }
         #if DEBUG
         delegate.trace = CameraConnectionTrace(root: root, hasAnchor: delegate.cameraTrust != nil, hasLogin: delegate.cameraLogin != nil)
+        if skipLogin { delegate.trace?.event("login-skipped", ["loginProvisioned": false]) }
         #endif
         #endif
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
@@ -687,7 +686,7 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
                 recordAuthenticationChallenge(path: path, response: response, source: "transaction")
             }
         }
-        guard path == "/ccapi" else { return }
+        guard path == "/ccapi" || path == CCAPIClient.deviceInformationPath else { return }
         let transactions: [[String: Any]] = metrics.transactionMetrics.map { metric in
             var result: [String: Any] = ["proxy": metric.isProxyConnection, "reused": metric.isReusedConnection,
                                          "connectStart": metric.connectStartDate != nil, "connectEnd": metric.connectEndDate != nil,
@@ -696,7 +695,7 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
             if let response = metric.response as? HTTPURLResponse { result["status"] = response.statusCode }
             return result
         }
-        trace?.event("metrics", ["transactions": transactions], summary: ["transactions": transactions])
+        trace?.event("metrics", ["path": path, "transactions": transactions], summary: ["transactions": transactions])
     }
     #endif
 
@@ -715,8 +714,9 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
         let space = challenge.protectionSpace
         let isTrust = space.authenticationMethod == NSURLAuthenticationMethodServerTrust
         #if DEBUG
-        let fields: [String: Any] = ["level": level, "method": space.authenticationMethod, "host": space.host,
+        var fields: [String: Any] = ["level": level, "method": space.authenticationMethod, "host": space.host,
                                      "port": space.port, "previousFailures": challenge.previousFailureCount]
+        if let path { fields["path"] = path }
         trace?.event("challenge-enter", fields, summary: isTrust ? ["serverTrustChallenge": true] : ["httpAuthChallenge": space.authenticationMethod])
         #endif
         var trustError: Int?

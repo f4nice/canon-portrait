@@ -17,6 +17,10 @@ private enum CaptureScenario: Sendable {
     case drainFailure
     case malformedDrain
     case discoveryLoginRejected
+    case deviceFailure(Int)
+    case entryEmpty
+    case entryFailure(Int)
+    case entryTimeout
 }
 
 private struct CaptureRequests {
@@ -48,20 +52,23 @@ private final class CaptureFixtureStore: @unchecked Sendable {
         return requests
     }
 
-    func reply(to request: URLRequest) -> (Int, Data) {
+    func reply(to request: URLRequest) -> (Int, Data)? {
         lock.lock()
         defer { lock.unlock() }
         let url = request.url!
         let path = url.path
         requests.urls.append(url.absoluteString)
         if path == "/ccapi" {
-            if case .discoveryLoginRejected = scenario { return json([:]) }
+            if case .entryEmpty = scenario { return json([:]) }
+            if case .entryTimeout = scenario { return nil }
+            if case .entryFailure(let status) = scenario {
+                return (status, Data(#"{"message":"Fixture rejected the capability lookup"}"#.utf8))
+            }
             return json(["ver100": [["url": "/ccapi/ver100/deviceinformation"]]])
         }
         if path.hasSuffix("/deviceinformation") {
-            if case .discoveryLoginRejected = scenario {
-                return (path == "/ccapi/ver100/deviceinformation" ? 401 : 404, Data())
-            }
+            if case .discoveryLoginRejected = scenario { return (401, Data()) }
+            if case .deviceFailure(let status) = scenario { return (status, Data()) }
             return json(["productname": "Capture fixture"])
         }
         if path.hasSuffix("/devicestatus/battery") { return json(["batterylist": [["level": "80"]]]) }
@@ -109,7 +116,10 @@ private final class CaptureURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        let (status, data) = CaptureFixtureStore.shared.reply(to: request)
+        guard let (status, data) = CaptureFixtureStore.shared.reply(to: request) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            return
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
@@ -150,12 +160,36 @@ private func fixtureClient(_ scenario: CaptureScenario) async throws -> CCAPICli
 @main
 private struct CaptureCheck {
     static func main() async throws {
-        do {
-            _ = try await fixtureClient(.discoveryLoginRejected)
-            fatalError("Expected a CCAPI login rejection")
-        } catch let error as CCAPIError {
-            captureExpect(error == .unauthorized)
+        let origin = "http://capture-fixture.invalid:8080"
+        let devicePath = "/ccapi/ver100/deviceinformation"
+        let batteryPath = "/ccapi/ver100/devicestatus/battery"
+        let deviceFailures: [(CaptureScenario, CCAPIError)] = [
+            (.discoveryLoginRejected, .unauthorized), (.deviceFailure(403), .unauthorized),
+            (.deviceFailure(404), .notCCAPI)
+        ]
+        for (scenario, expectedError) in deviceFailures {
+            do {
+                _ = try await fixtureClient(scenario)
+                fatalError("Expected the device information request to fail")
+            } catch let error as CCAPIError {
+                captureExpect(error == expectedError)
+            }
+            captureExpect(CaptureFixtureStore.shared.snapshot().urls == [origin + devicePath])
         }
+        print("PASS: device information 401, 403 and 404 stop discovery before any additional request")
+
+        let optionalEntryCases: [CaptureScenario] = [
+            .entryEmpty, .entryFailure(401), .entryFailure(403), .entryFailure(404), .entryFailure(503), .entryTimeout
+        ]
+        for scenario in optionalEntryCases {
+            let connected = try await fixtureClient(scenario)
+            let device = await connected.device()
+            captureExpect(device.productName == "Capture fixture" && device.batteryLevel == "80")
+            captureExpect(CaptureFixtureStore.shared.snapshot().urls == [devicePath, "/ccapi", batteryPath].map { origin + $0 })
+            await connected.shutdown()
+        }
+        print("PASS: optional empty, rejected or timed-out capability lookup keeps ver100 with no version probing")
+
         let raw = try await fixtureClient(.rawOnly)
         do {
             _ = try await raw.captureJPEG()
