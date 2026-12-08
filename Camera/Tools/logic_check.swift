@@ -43,9 +43,9 @@ func run() throws {
     expect(setting.ability == ["+0.0", "+1/3"])
 
     let device = CCAPIParsing.device(
-        from: Data(#"{"productname":"Canon EOS R5 Mark II","firmwareversion":"1.0.1","serialnumber":"hidden"}"#.utf8)
+        from: Data(#"{"productname":"Canon EOS R5m2","firmwareversion":"1.0.1","serialnumber":"hidden"}"#.utf8)
     )
-    expect(device.productName == "Canon EOS R5 Mark II")
+    expect(device.productName == "Canon EOS R5m2")
     expect(device.firmwareVersion == "1.0.1")
 
     expect(CCAPIParsing.batteryLevel(from: Data(#"{"batterylist":[{"level":"80"}]}"#.utf8)) == "80")
