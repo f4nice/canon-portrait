@@ -694,3 +694,22 @@ curl 发出的应答: uri=/ccapi/ver100/deviceinformation algorithm=MD5 qop=auth
 - 北京时间 18:44:14，[GitHub Camera checks](https://github.com/f4nice/canon-portrait/actions/runs/48040728038) 对固定源提交 `d9eb0df` 完成，Swift 回归和 iOS 模拟器构建均通过。
 - 机主已从主屏打开 0.4.1 (20)。18:38 的真机画面显示连接首页、已配对地址及「自动」模式，USB 回读证实不加载机身账号开关已开启。机主授权由 Mac 测试聊天操作手机切网。
 - 18:41:33，iOS 在第一次自动点按前提示需输入设备解锁密码以启用 UI Automation。Xcode 退出 65，报 `XCTFuture 1000: Timed out while enabling automation mode.`，本次执行 0 次 UI 点按，手机仍只有旧回执。本轮未向机身发 HTTP，未确认新指纹；距上次 Mac 带账号请求 18:28:17 约 13 分钟。阶段 A 和阶段 B 均待实测，暂无 iPhone 机型或光圈读数。
+
+### 2026-12-08 · Codex · iPhone 阶段 A 通过
+
+构建 0.4.1 (20)，固定源提交 `d9eb0dfd594bd73e2255aad7853315e28ec3f118`。机主完成 iOS 的 Automation 授权后，Mac 测试聊天确认手机在原 EOS 热点，App 使用 Wi-Fi，跳过机身账号开关为开启。手机配对资料的地址、根、当前叶都与独立核验结果一致。连接页普通按钮只点一次，随后将 App 证书卡片上的 origin 和完整指纹与 18:28 Mac 从这台机身获取的原件核对一致，通过卡片确认一次。确认状态 USB 回读一致。
+
+北京时间 18:51:28.997448 发起阶段 A 的设备信息请求，距 18:28:17.098074 的 Mac 带账号请求 23 分 11.899 秒。此前最近一笔已知带账号应答被拒的 Mac 对照于 17:53:15.795340 结束。本阶段没有发送认证应答。
+
+```text
+login-skipped: loginProvisioned=false
+ServerTrust: previousFailures=0 disposition=useCredential trustAccepted=true appleTrustError=-67609
+GET /ccapi/ver100/deviceinformation: HTTP 401, responseBytes=0, 无 message
+HTTP Digest: algorithm=MD5 qop=auth previousFailures=0 disposition=rejectProtectionSpace
+systemDigestAnswers=0 clientDigestAnswer=false
+App request events=1; URLSession HTTP transactions=2 (401, 401), 第二个复用连接
+UI: 输入机身 CCAPI 账号
+discovery-versions: 未发生
+```
+
+阶段 A 满足机主验收标准。记录中的 `-67609` 来自 Apple 默认策略诊断，现有配对校验仍接受已独立核对的机身证书。阶段 A 两笔底层 401 均未发送账号应答，未触发版本发现、设置读取或快门。阶段 B 独立记录。
