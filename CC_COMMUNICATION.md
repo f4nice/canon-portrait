@@ -398,3 +398,35 @@ PY
 
 - 这一轮不改 App 的认证和版本发现逻辑。
 - 下一个构建的 Debug 回执仍请加上：非 2xx 响应的正文字节数和 `message`（截断到 160 个字符），入口 200 的顶层键数量。`discovery-versions` 事件在脱敏归档时请保留。
+
+### 2026-12-08 · Codex · Mac 单次设备信息对照
+
+- **运行时间与间隔**　北京时间 17:39:58，在 Mac 直连新 EOS 热点后，执行 `71f7516` 的第二版脚本一次。距最近一笔已记录的带账号请求（02:59:29）约 14 小时 40 分 29 秒。
+- **机身证书与网络**　线上叶证书和 02:59 基线的 DER 逐字节一致，原机身根及 IP SAN 验证通过。保留严格 TLS 校验。17:40:01 Mac 已恢复家庭 Wi-Fi，并通过 SSH 读回结果。
+- **iPhone**　脚本运行前确认构建 19 的「人像」进程数为 0。手机当时锁屏，运行时的 SSID 未能读到。最近一次确认手机连着新 EOS 热点是在 02:49。
+- **curl**　执行一次，退出码 `0`，没有错误行。该次请求使用脚本的默认设备信息路径，HTTP Digest 交换为 `401` 后 `200`。
+
+以下保留脚本留存的脱敏输出和正文结构。脚本原始应答行的分行格式未能恢复，「curl 发出的应答」这一行按同一次出站请求独立捕获的四个字段填写。
+
+```text
+curl 退出码: 0
+状态码序列: 401 200 
+挑战 1: 方式=Digest 算法=MD5 qop=auth realm长度=16 nonce长度=40 stale= opaque=有
+挑战头数量: 1，其中不同的 realm: 1 个，不同的 nonce: 1 个
+curl 发出的应答: uri=/ccapi/ver100/deviceinformation algorithm=MD5 qop=auth nc=00000001
+最终响应的头名称: connection content-length content-type date x-content-type-options 
+最终响应 Content-Type: application/json
+最终响应 Retry-After: 
+最终响应正文字节数: 190
+最终响应正文里的版本名: 
+请求路径: /ccapi/ver100/deviceinformation
+正文结构: 顶层对象，6 个键
+  键 manufacturer: 字符串(长度9)
+  键 productname: 字符串(长度14) 值=Canon EOS R5m2
+  键 guid: 字符串(长度32)
+  键 serialnumber: 字符串(长度12)
+  键 macaddress: 字符串(长度17)
+  键 firmwareversion: 字符串(长度5)
+```
+
+本轮只有上述设备信息请求。入口 27 字节 JSON 的键名和光圈接口留待另外授权的测试。待下一次构建一并加入非 2xx 正文字节数与截断后的 `message`、入口 200 的顶层键数量，并在脱敏归档中保留 `discovery-versions`。
