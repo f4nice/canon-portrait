@@ -260,8 +260,8 @@ actor CCAPIClient {
 
     private func shouldTryAnotherVersion(_ error: CCAPIError) -> Bool {
         switch error {
-        case .cancelled, .unauthorized, .timedOut, .unreachable, .insecureHTTPBlocked, .cameraCertificate, .invalidAddress,
-             .localNetworkDenied, .addressNotPaired,
+        case .cancelled, .loginRequired, .cameraTemporarilyRefused, .unauthorized, .timedOut, .unreachable,
+             .insecureHTTPBlocked, .cameraCertificate, .invalidAddress, .localNetworkDenied, .addressNotPaired,
              .eventPollingBusy, .invalidContentLocator, .settingAcceptedUnconfirmed, .settingReadbackMismatch:
             return false
         case .requestFailed(_, _), .notCCAPI, .unexpectedResponse, .noJPEG:
