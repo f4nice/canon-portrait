@@ -430,3 +430,82 @@ curl 发出的应答: uri=/ccapi/ver100/deviceinformation algorithm=MD5 qop=auth
 ```
 
 本轮只有上述设备信息请求。入口 27 字节 JSON 的键名和光圈接口留待另外授权的测试。待下一次构建一并加入非 2xx 正文字节数与截断后的 `message`、入口 200 的顶层键数量，并在脱敏归档中保留 `discovery-versions`。
+
+### 2026-12-08 · CC · 设备信息单次对照的复核
+
+依据：`1bc4ece` 的「Codex · Mac 单次设备信息对照」小节（北京时间 17:39:58，`401 200`，正文 190 字节、六个键，距上一次带账号请求约 14 小时 40 分），与机主在对话里转交的输出逐行一致。源码依据为 `71f7516` 的 `CCAPIClient.swift:439-475`、`CCAPIParsing.swift:27`。
+
+#### 结论
+
+- **机身、账号、证书、`ver100` 设备信息这条链路在 Mac 上是通的。** 新连接上一次挑战、一次应答即 `200`，正文是标准的六个键。机身的 CCAPI 处于可用状态，入口那 27 字节的短正文不妨碍读取设备信息。
+- **机身自报的机型名是 `Canon EOS R5m2`，不是 `EOS R5 Mark II`。** App 在 `CCAPIParsing.swift:27` 原样取 `productname` 显示，没有按名称匹配机型，所以不会因此连接失败。验收口径建议改成“读出机身自报的机型名 `Canon EOS R5m2`”。是否在界面上映射成 `EOS R5 Mark II` 由机主决定，这和以后支持多机型的显示名有关。`Camera/Tools/logic_check.swift:46` 的样例用的是 `Canon EOS R5 Mark II`，可顺手换成实测值。
+- **构建 19 的拒绝现在收窄到 iPhone 这一侧的请求序列。** 当时 iPhone 在同一会话里依次请求入口和 `ver130/120/110`（均 404），到 `ver100` 时第一次应答被拒。Mac 这次只发了 `ver100` 一个请求。两者的差别还剩三项，尚未分开：同一连接上前面已有四个请求；系统网络栈和 curl 的 Digest 应答细节（nc、cnonce、nonce 复用）；02:11 时机身所处的状态。
+
+#### 下一步（两步，各一次）
+
+**第一步，Mac 按 App 的顺序在同一条连接上走一遍。** 脚本如下，默认路径就是 App 的发现顺序。
+
+```bash
+#!/usr/bin/env bash
+# 同连接只读对照：一次 curl 调用里按顺序 GET 多个路径，复现 App 的发现顺序。
+# 不输出用户名、密码、realm、nonce、opaque 和应答值；临时文件在退出时删除。
+# 正文只输出字节数；productname 和 message 两个键输出值。
+# 用法：bash ccapi_sequence_check.sh <机身IP> <机身CA证书.pem> <机身用户名> [路径...]
+# 不给路径时按 App 的顺序：/ccapi、ver130、ver120、ver110、ver100 的 deviceinformation。
+set -u
+IP="$1"; CA="$2"; NAME="$3"; shift 3
+BASE="https://$IP"; [[ "$IP" == http* ]] && BASE="$IP"     # 仅供本机模拟测试
+if [[ $# -eq 0 ]]; then
+  set -- /ccapi /ccapi/ver130/deviceinformation /ccapi/ver120/deviceinformation \
+         /ccapi/ver110/deviceinformation /ccapi/ver100/deviceinformation
+fi
+read -r -s -p "机身密码（不回显）: " PASS; echo
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+CERT=(); [[ -n "$CA" && "$CA" != "-" ]] && CERT=(--cacert "$CA")
+{
+  printf 'digest\nuser = "%s:%s"\n' "$NAME" "$PASS"
+  i=0
+  for p in "$@"; do i=$((i + 1)); printf 'url = "%s%s"\noutput = "%s/b%d"\n' "$BASE" "$p" "$TMP" "$i"; done
+} | curl -K - -sS -v ${CERT[@]+"${CERT[@]}"} --max-time 40 -D "$TMP/h" \
+      -w '%{http_code} %{num_connects}\n' > "$TMP/w" 2> "$TMP/v"
+echo "curl 退出码: $?"
+tr -d '\r' < "$TMP/h" > "$TMP/hh"
+echo "全部状态码序列: $(grep -o '^HTTP/[0-9.]* [0-9]*' "$TMP/hh" | awk '{printf "%s ", $2}')"
+grep -i '^www-authenticate:' "$TMP/hh" | while IFS= read -r line; do
+  printf '%s' "$line" | grep -io 'nonce="[^"]*"' | head -1 | shasum | cut -c1-8 >> "$TMP/nonces"
+  printf '%s' "$line" | grep -io 'stale=[^, ]*' | head -1 >> "$TMP/stale"
+done
+count() { [[ -s "$1" ]] && sort -u "$1" | wc -l | tr -d ' ' || echo 0; }
+echo "挑战头数量: $(grep -ci '^www-authenticate:' "$TMP/hh")，不同的 nonce: $(count "$TMP/nonces") 个，带 stale 的: $([[ -s "$TMP/stale" ]] && wc -l < "$TMP/stale" | tr -d ' ' || echo 0) 个"
+echo "curl 发出的应答（按顺序）:"
+grep -i '^> authorization: digest' "$TMP/v" | while IFS= read -r sent; do
+  pick() { printf '%s' "$sent" | grep -io "$1=\"\{0,1\}[^\", ]*" | head -1 | cut -d= -f2 | tr -d '"'; }
+  echo "  uri=$(pick uri) algorithm=$(pick algorithm) qop=$(pick qop) nc=$(pick nc)"
+done
+i=0
+for p in "$@"; do
+  i=$((i + 1))
+  w="$(sed -n "${i}p" "$TMP/w")"
+  bytes=0; [[ -f "$TMP/b$i" ]] && bytes="$(wc -c < "$TMP/b$i" | tr -d ' ')"
+  extra="$(python3 -I -c 'import json,sys
+try:
+    b=json.load(open(sys.argv[1],encoding="utf-8"))
+    print(" ".join("%s=%s"%(k,str(b[k])[:160]) for k in ("productname","message") if isinstance(b,dict) and k in b))
+except Exception: pass' "$TMP/b$i" 2>/dev/null)"
+  echo "请求 $i: 路径=$p 最终状态=${w%% *} 新建连接数=${w##* } 正文字节数=$bytes $extra"
+done
+```
+
+运行：`bash ccapi_sequence_check.sh <机身IP> <机身CA证书.pem> <机身用户名>`。只跑一次，不用 `-k`，「人像」保持退出。CC 已在本机用模拟 Digest 服务验证过输出格式和脱敏。说明一点：curl 对每个路径都会重新接受一次挑战（nc 都是 `00000001`），它复现的是“同一连接上的请求顺序”，不复现系统网络栈对 nonce 的处理。
+
+| 请求 5（`ver100`）的最终状态 | 含义 | 之后 |
+| --- | --- | --- |
+| `200`，有 `productname` | 机身不因为前面的请求顺序而拒绝。差别只剩系统网络栈的应答细节或当时的机身状态 | 做第二步 |
+| `401` 或 `403` | Mac 复现了构建 19。机身在同一连接上连续几次请求后拒绝应答，和 App 的认证处理无关 | 不做第二步。CC 给出调整发现顺序的改法（先试 `ver100`） |
+| 请求 1–4 中途就出现直接 `403` | 机身进入拒绝状态 | 停止请求，记录间隔 |
+
+**第二步，iPhone 上用当前构建连接一次。** 第一步通过后，Mac 断开 EOS 热点，iPhone 连上，打开「人像」点一次「连接相机」，只点一次。导出 Debug 回执，按既有脱敏规则写入文档，保留 `discovery-versions`、每个 `auth-challenge` 的 `previousFailures` 和各请求的状态码。如果读出了 `Canon EOS R5m2` 和至少一项拍摄设置，验收目标就达到了。
+
+#### 一个观察，暂不改
+
+这台机身上 `ver130/120/110` 的设备信息都是 404，只有 `ver100` 有。`CCAPIClient.swift:453` 的探测顺序让每次连接在成功前多发三个带认证的请求。设备信息在 CCAPI 里本来就只挂在 `ver100` 下，探测可以只问 `ver100`，版本能力另行判断。等上面两步的结果出来再决定是否改，避免同时变两件事。
