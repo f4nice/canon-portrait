@@ -1,7 +1,39 @@
 #if canImport(Security)
-import CryptoKit
 import Foundation
 import Security
+
+enum CameraLoginStep: String, Codable {
+    case pairing, stagingLocation, stagingMetadata, stagingRead, stagingDecode, stagingRemove
+    case keychainUpdate, keychainAdd, keychainRead, keychainVerify, keychainDecode
+}
+
+enum CameraLoginFailure: LocalizedError {
+    case invalidInput
+    case invalidData(CameraLoginStep)
+    case fileAccess(CameraLoginStep, Int)
+    case keychain(CameraLoginStep, OSStatus)
+    case readbackMismatch
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidInput:
+            return "机身账号资料为空或超过大小限制。"
+        case .invalidData:
+            return "本机的机身账号资料无效，或与当前相机配对不一致。请重新录入。"
+        case .fileAccess(let step, _):
+            return step == .stagingRemove
+                ? "账号已保存在钥匙串，但本机临时文件未能清理。请重试。"
+                : "无法读取本机的机身账号导入文件。"
+        case .keychain(_, let status):
+            if status == errSecInteractionNotAllowed {
+                return "iPhone 钥匙串当前不可用。请解锁手机后再试。"
+            }
+            return "无法读取或保存 iPhone 钥匙串里的机身账号（错误 \(status)）。"
+        case .readbackMismatch:
+            return "无法验证本机钥匙串中的机身账号已正确保存。"
+        }
+    }
+}
 
 /// Credentials for one camera origin and one independently verified issuing CA.
 struct CameraDigestLogin: Codable {
@@ -17,21 +49,26 @@ struct CameraDigestLogin: Codable {
         return URLCredential(user: username, password: password, persistence: .none)
     }
 
+    // The camera connection and the login sheet can both access the same staging file.
+    private static let storageLock = NSLock()
+    private typealias Record = (CameraLoginStep, Int) -> Void
+
     static func save(username: String, password: String, for profile: CameraTrustProfile) throws {
-        let (key, digest) = try keychainEntry(for: profile)
-        let login = Self(origin: profile.origin, certificateSHA256: digest, username: username, password: password)
-        let bytes = try JSONEncoder().encode(login)
-        guard !username.isEmpty, !password.isEmpty, bytes.count <= 8192 else { throw CCAPIError.unauthorized }
-        let stage = try stagingFile()
-        if FileManager.default.fileExists(atPath: stage.path) {
-            try FileManager.default.removeItem(at: stage)
+        try storageLock.withLock {
+            let (key, digest) = try keychainEntry(for: profile)
+            let login = Self(origin: profile.origin, certificateSHA256: digest, username: username, password: password)
+            let bytes = try JSONEncoder().encode(login)
+            guard !username.isEmpty, !password.isEmpty, bytes.count <= 8192 else {
+                throw CameraLoginFailure.invalidInput
+            }
+            try store(bytes, key: key, record: { _, _ in })
+            try removeStagingFile(at: stagingFile(), record: { _, _ in })
         }
-        try store(bytes, key: key)
     }
 
     private static func keychainEntry(for profile: CameraTrustProfile) throws -> (key: [String: Any], digest: String) {
         guard let host = profile.origin.host?.lowercased() else { throw CCAPIError.invalidAddress }
-        let digest = SHA256.hash(data: profile.certificate).map { String(format: "%02x", $0) }.joined()
+        let digest = CameraPeerPin.sha256(profile.certificate)
         let account = "\(host):\(profile.origin.port ?? 443)/\(digest)"
         let key: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                   kSecAttrService as String: "com.f4nice.canonportrait.camera-digest",
@@ -45,49 +82,183 @@ struct CameraDigestLogin: Codable {
         return caches.appendingPathComponent("camera-login.json")
     }
 
-    private static func store(_ bytes: Data, key: [String: Any]) throws {
-        let fields: [String: Any] = [kSecValueData as String: bytes,
-                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-        var status = SecItemUpdate(key as CFDictionary, fields as CFDictionary)
-        if status == errSecItemNotFound {
-            status = SecItemAdd(key.merging(fields) { _, new in new } as CFDictionary, nil)
+    private static func removeStagingFile(at file: URL, record: Record) throws {
+        do {
+            try FileManager.default.removeItem(at: file)
+            record(.stagingRemove, 0)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return
+        } catch {
+            let code = (error as NSError).code
+            record(.stagingRemove, code)
+            throw CameraLoginFailure.fileAccess(.stagingRemove, code)
         }
-        guard status == errSecSuccess else { throw CCAPIError.unauthorized }
     }
 
-    static func load(for profile: CameraTrustProfile) throws -> Self? {
-        let (key, digest) = try keychainEntry(for: profile)
-        let host = profile.origin.host?.lowercased()
-        func decode(_ bytes: Data) throws -> Self {
-            guard bytes.count <= 8192, let login = try? JSONDecoder().decode(Self.self, from: bytes),
-                  login.origin.scheme == "https", login.origin.host?.lowercased() == host,
-                  (login.origin.port ?? 443) == (profile.origin.port ?? 443),
-                  login.origin.user == nil, login.origin.password == nil,
-                  login.origin.path.isEmpty || login.origin.path == "/",
-                  login.origin.query == nil, login.origin.fragment == nil,
-                  login.certificateSHA256.lowercased() == digest,
-                  !login.username.isEmpty, !login.password.isEmpty else { throw CCAPIError.unauthorized }
-            return login
+    private static func store(_ bytes: Data, key: [String: Any], record: Record) throws {
+        let fields: [String: Any] = [kSecValueData as String: bytes,
+                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let updated = SecItemUpdate(key as CFDictionary, fields as CFDictionary)
+        record(.keychainUpdate, Int(updated))
+        if updated == errSecItemNotFound {
+            let added = SecItemAdd(key.merging(fields) { _, new in new } as CFDictionary, nil)
+            record(.keychainAdd, Int(added))
+            guard added == errSecSuccess else { throw CameraLoginFailure.keychain(.keychainAdd, added) }
+        } else if updated != errSecSuccess {
+            throw CameraLoginFailure.keychain(.keychainUpdate, updated)
         }
-        let stage = try stagingFile()
-        if FileManager.default.fileExists(atPath: stage.path) {
-            let size = try stage.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard (1...8192).contains(size) else { throw CCAPIError.unauthorized }
-            let bytes = try Data(contentsOf: stage)
-            let login = try decode(bytes)
-            try store(bytes, key: key)
-            try FileManager.default.removeItem(at: stage)
-            return login
+
+        guard try keychainData(key, step: .keychainVerify, record: record) == bytes else {
+            throw CameraLoginFailure.readbackMismatch
         }
+    }
+
+    private static func keychainData(_ key: [String: Any], step: CameraLoginStep, record: Record) throws -> Data? {
         var query = key
         query[kSecReturnData as String] = true
         var stored: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &stored)
+        record(step, Int(status))
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let bytes = stored as? Data else { throw CCAPIError.unauthorized }
-        return try decode(bytes)
+        guard status == errSecSuccess else { throw CameraLoginFailure.keychain(step, status) }
+        guard let bytes = stored as? Data else { throw CameraLoginFailure.invalidData(step) }
+        return bytes
     }
 
+    static func load(for profile: CameraTrustProfile) throws -> Self? {
+        #if DEBUG
+        return try inspect(mode: "connection") { record in try load(for: profile, record: record) }
+        #else
+        return try load(for: profile, record: { _, _ in })
+        #endif
+    }
+
+    private static func load(for profile: CameraTrustProfile, record: Record) throws -> Self? {
+        try storageLock.withLock {
+            let (key, digest) = try keychainEntry(for: profile)
+            if let stage = try readStagedLogin(record: record) {
+                let login = try decode(stage.data, for: profile, digest: digest, step: .stagingDecode, record: record)
+                try store(stage.data, key: key, record: record)
+                try removeStagingFile(at: stage.url, record: record)
+                return login
+            }
+            guard let bytes = try keychainData(key, step: .keychainRead, record: record) else { return nil }
+            return try decode(bytes, for: profile, digest: digest, step: .keychainDecode, record: record)
+        }
+    }
+
+    private static func readStagedLogin(record: Record) throws -> (url: URL, data: Data)? {
+        let stage: URL
+        do {
+            stage = try stagingFile()
+            record(.stagingLocation, 0)
+        } catch {
+            let code = (error as NSError).code
+            record(.stagingLocation, code)
+            throw CameraLoginFailure.fileAccess(.stagingLocation, code)
+        }
+        let attributes: URLResourceValues
+        do {
+            attributes = try stage.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            record(.stagingMetadata, 0)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            record(.stagingMetadata, error.code.rawValue)
+            return nil
+        } catch {
+            let code = (error as NSError).code
+            record(.stagingMetadata, code)
+            throw CameraLoginFailure.fileAccess(.stagingMetadata, code)
+        }
+        guard attributes.isRegularFile == true, (1...8192).contains(attributes.fileSize ?? 0) else {
+            throw CameraLoginFailure.invalidData(.stagingMetadata)
+        }
+        do {
+            let bytes = try Data(contentsOf: stage)
+            record(.stagingRead, 0)
+            return (stage, bytes)
+        } catch {
+            let code = (error as NSError).code
+            record(.stagingRead, code)
+            throw CameraLoginFailure.fileAccess(.stagingRead, code)
+        }
+    }
+
+    private static func decode(_ bytes: Data, for profile: CameraTrustProfile, digest: String,
+                               step: CameraLoginStep, record: Record) throws -> Self {
+        guard bytes.count <= 8192, let login = try? JSONDecoder().decode(Self.self, from: bytes),
+              login.origin.scheme == "https", let host = login.origin.host,
+              profile.matches(host: host, port: login.origin.port ?? 443),
+              login.origin.user == nil, login.origin.password == nil,
+              login.origin.path.isEmpty || login.origin.path == "/",
+              login.origin.query == nil, login.origin.fragment == nil,
+              login.certificateSHA256.lowercased() == digest,
+              !login.username.isEmpty, !login.password.isEmpty else {
+            throw CameraLoginFailure.invalidData(step)
+        }
+        record(step, 0)
+        return login
+    }
+
+    #if DEBUG
+    static let localCheckArgument = "--camera-login-local-check"
+
+    /// Exercises the real import and readback without constructing a camera request.
+    static func checkLocally() -> String {
+        do {
+            let login = try inspect(mode: "local") { record in
+                guard let profile = try CameraTrustProfile.load() else {
+                    throw CameraLoginFailure.invalidData(.pairing)
+                }
+                record(.pairing, 0)
+                return try load(for: profile, record: record)
+            }
+            return login == nil ? "本机没有保存机身账号。" : "机身账号已从本机钥匙串核验。"
+        } catch {
+            return (error as? CameraLoginFailure)?.localizedDescription ?? "无法读取本机相机配对资料。"
+        }
+    }
+
+    private struct CheckReceipt: Encodable {
+        struct Event: Encodable {
+            let step: CameraLoginStep
+            let code: Int
+        }
+
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let timestamp = Date().timeIntervalSince1970
+        let mode: String
+        var events: [Event] = []
+        var result = "failed"
+        var failedStep: CameraLoginStep?
+    }
+
+    private static func inspect(mode: String, body: (Record) throws -> Self?) throws -> Self? {
+        var receipt = CheckReceipt(mode: mode)
+        defer {
+            if let caches = try? stagingFile().deletingLastPathComponent(),
+               let bytes = try? JSONEncoder().encode(receipt) {
+                try? bytes.write(to: caches.appendingPathComponent("camera-login-check.json"), options: .atomic)
+            }
+        }
+
+        do {
+            let login = try body { step, code in
+                receipt.events.append(.init(step: step, code: code))
+                NSLog("CCAPI login %@ %@ %@", mode, step.rawValue, String(code))
+            }
+            receipt.result = login == nil ? "missing" : "ready"
+            return login
+        } catch let error as CameraLoginFailure {
+            switch error {
+            case .invalidInput: break
+            case .invalidData(let step), .fileAccess(let step, _), .keychain(let step, _):
+                receipt.failedStep = step
+            case .readbackMismatch: receipt.failedStep = .keychainVerify
+            }
+            throw error
+        }
+    }
+    #endif
 }
 
 enum CameraAuthChallengeDiagnostic {

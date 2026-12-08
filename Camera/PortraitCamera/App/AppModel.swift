@@ -234,7 +234,8 @@ final class AppModel {
             if let issue = error as? CameraPairingFailure, case .confirmation(let pin) = issue {
                 pendingCameraPin = pin
             }
-            if error as? CCAPIError == .unauthorized,
+            let needsLogin = error as? CCAPIError == .unauthorized || error is CameraLoginFailure
+            if needsLogin,
                let origin = try? CameraAddress.rootURL(from: addressText),
                let profile = try? CameraTrustProfile.load(),
                origin.scheme == "https", let host = origin.host, profile.matches(host: host, port: origin.port ?? 443) {
@@ -986,6 +987,7 @@ final class AppModel {
 
     private func message(from error: Error) -> String {
         if let pairing = error as? CameraPairingFailure { return pairing.localizedDescription }
+        if let login = error as? CameraLoginFailure { return login.localizedDescription }
         if let usbError = error as? USBLinkError { return usbError.localizedDescription }
         if let ccapi = error as? CCAPIError {
             return ccapi.userMessage

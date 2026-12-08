@@ -7,6 +7,7 @@ struct ConnectView: View {
     @State private var showingCameraLogin = false
     #if DEBUG
     @AppStorage(CCAPIClient.skipLoginDefaultsKey) private var skipCameraLogin = false
+    @State private var localLoginStatus: String?
     #endif
 
     var body: some View {
@@ -84,6 +85,13 @@ struct ConnectView: View {
                         Toggle("连接时不加载机身账号（调试）", isOn: $skipCameraLogin)
                             .accessibilityIdentifier("camera.debugSkipLogin")
                             .disabled(model.isConnected || model.phase == .connecting)
+                        Button("检查本机机身账号（不连接相机）") {
+                            localLoginStatus = CameraDigestLogin.checkLocally()
+                        }
+                        .buttonStyle(StudioSecondaryButtonStyle())
+                        .accessibilityIdentifier("camera.debugLocalLoginCheck")
+                        .disabled(model.phase == .connecting)
+                        if let localLoginStatus { StatusText(text: localLoginStatus) }
                         #endif
 
                         Button("填入 HTTP 示例（8080）") { model.useCommonAddress() }
@@ -274,7 +282,8 @@ private struct CameraLoginSheet: View {
                             try save(username, password)
                             password = ""
                         } catch {
-                            saveError = "无法保存机身登录。请核对连接地址和账号输入。"
+                            saveError = (error as? CameraLoginFailure)?.localizedDescription
+                                ?? "无法保存机身登录。请核对连接地址和账号输入。"
                         }
                     }
                     .disabled(username.isEmpty || password.isEmpty)
