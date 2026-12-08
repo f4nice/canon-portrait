@@ -679,3 +679,12 @@ curl 发出的应答: uri=/ccapi/ver100/deviceinformation algorithm=MD5 qop=auth
 ```
 
 18:28:18.869303 确认 Mac 回到家庭 Wi-Fi，一次性交接已清理。Mac 只读取设备信息，本次未验证 iPhone 或光圈。满足构建 20 的前置条件。
+
+### 2026-12-08 · Codex · 构建 20 和阶段 A 准备
+
+构建源提交 `d9eb0dfd594bd73e2255aad7853315e28ec3f118`。第一个请求改为 `GET /ccapi/ver100/deviceinformation`，超时 18 秒。设备信息 401/403 立即提示登录，404 按非 CCAPI 处理。读到型号或固件后才读取 `/ccapi`，入口失败或无版本时继续使用 `ver100`，取消逐版本设备探测；电池仍走 `ver100`。Debug 记录路径、状态、响应字节数、入口顶层键数量和限长错误 message，保留 `discovery-versions` 及 Digest 的诊断和应答。新增仅 Debug 的「连接时不加载机身账号」开关。变化不涉及 Digest 应答算法或证书信任策略。
+
+- Mac Studio 在 Xcode 27.2 对固定提交运行完整 `bash Camera/Tools/check.sh`，退出 0，包含新增连接顺序回归和无签名模拟器构建。iPhone Release 目标无签名编译通过，检查实际产物未包含 Debug 开关的键和标签。GitHub [Camera checks](https://github.com/f4nice/canon-portrait/actions/runs/48040728038) 当时仍在排队。
+- 北京时间 18:35:23，原 iPhone 经 USB 覆盖安装并实读版本 0.4.1 (20)。Mac 的 SSH 签名会话未能访问原签名身份，改用同一 Mac 已登录桌面的既有签名流程成功，Debug 严格签名校验通过。
+- 阶段 A 准备采用 18:28 Mac 实收的机身叶，复核原根签名、IP SAN、有效期。旧配对已备份。iPhone USB 回读地址、根与原资料一致，叶与当前独立核验结果一致，旧确认已移除。Debug 开关回读为启用，等待在 App 界面核对。
+- 北京时间 18:35:59，iOS 安全层拒绝由 Mac 远程启动新版。待机主从主屏打开 App。阶段 A 未发起连接，无新增 iPhone TLS、HTTP 或认证回执；距 Mac 上一次带账号请求 18:28:17 约 8 分钟，未增加机身认证失败计数。
