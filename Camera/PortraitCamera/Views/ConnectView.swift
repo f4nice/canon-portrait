@@ -8,6 +8,7 @@ struct ConnectView: View {
     #if DEBUG
     @AppStorage(CCAPIClient.skipLoginDefaultsKey) private var skipCameraLogin = false
     @State private var localLoginStatus: String?
+    @State private var connectViewInstance = UUID()
     #endif
 
     var body: some View {
@@ -31,7 +32,7 @@ struct ConnectView: View {
                                 .font(.footnote.monospaced())
                                 .textSelection(.enabled)
                             Button("指纹一致，信任并连接") {
-                                let trigger = model.connectionTrigger(.fingerprint)
+                                let trigger = makeTrigger(.fingerprint)
                                 Task { await model.confirmCameraPin(pin, trigger: trigger) }
                             }
                                 .buttonStyle(StudioSecondaryButtonStyle())
@@ -83,7 +84,7 @@ struct ConnectView: View {
                             }
                             .disabled(model.isConnected || model.phase == .connecting)
                             .onSubmit {
-                                let trigger = model.connectionTrigger(.addressSubmit)
+                                let trigger = makeTrigger(.addressSubmit)
                                 Task { await model.connect(trigger: trigger) }
                             }
 
@@ -107,13 +108,7 @@ struct ConnectView: View {
                         }
 
                         Button {
-                            let action: CameraConnectAction = model.phase == .connecting ? .cancel
-                                : (model.isConnected ? .disconnect : .connect)
-                            let trigger = model.connectionTrigger(.button, action: action)
-                            switch action {
-                            case .connect: Task { await model.connect(trigger: trigger) }
-                            case .cancel, .disconnect: model.disconnect(trigger: trigger)
-                            }
+                            performConnectButtonAction(source: .button)
                         } label: {
                             HStack(spacing: 10) {
                                 if model.phase == .connecting {
@@ -128,6 +123,17 @@ struct ConnectView: View {
                         }
                         .buttonStyle(cameraConnectButtonStyle)
                         .accessibilityIdentifier("camera.connect")
+                        #if DEBUG
+                        .accessibilityAction(.default) { performConnectButtonAction(source: .accessibility) }
+                        .background {
+                            CameraConnectButtonBounds(id: connectViewInstance)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { _ in
+                            CameraInputTrace.shared.refreshButton(id: connectViewInstance)
+                        }
+                        #endif
                         .controlSize(.large)
                         .disabled(model.isCapturing)
                     }
@@ -198,10 +204,14 @@ struct ConnectView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(StudioTheme.background, for: .navigationBar)
         }
+        #if DEBUG
+        .onAppear { CameraInputTrace.shared.viewVisibility(true, id: connectViewInstance) }
+        .onDisappear { CameraInputTrace.shared.viewVisibility(false, id: connectViewInstance) }
+        #endif
         .sheet(isPresented: $showingCameraLogin) {
             if let origin = model.cameraLoginOrigin {
                 CameraLoginSheet(origin: origin) { username, password in
-                    let trigger = model.connectionTrigger(.loginForm)
+                    let trigger = makeTrigger(.loginForm)
                     guard model.canConnect(trigger) else { return false }
                     do {
                         try model.saveCameraLogin(username: username, password: password, origin: origin)
@@ -215,6 +225,29 @@ struct ConnectView: View {
                 }
             }
         }
+    }
+
+    private func performConnectButtonAction(source: CameraConnectSource) {
+        let action: CameraConnectAction = model.phase == .connecting ? .cancel
+            : (model.isConnected ? .disconnect : .connect)
+        let trigger = makeTrigger(source, action: action)
+        guard !model.isCapturing else {
+            model.recordRejectedConnection(trigger, reason: CameraConnectGate.Rejection.capturing.rawValue)
+            return
+        }
+        switch action {
+        case .connect: Task { await model.connect(trigger: trigger) }
+        case .cancel, .disconnect: model.disconnect(trigger: trigger)
+        }
+    }
+
+    private func makeTrigger(_ source: CameraConnectSource, action: CameraConnectAction = .connect) -> CameraConnectTrigger {
+        let trigger = CameraConnectTrigger(source: source, action: action)
+        #if DEBUG
+        let input = CameraInputTrace.shared.triggerSnapshot(viewID: connectViewInstance, at: trigger.uptime)
+        CameraConnectJournal.shared.triggered(trigger, phase: model.phase.rawValue, input: input)
+        #endif
+        return trigger
     }
 
     private var cameraConnectButtonStyle: StudioPrimaryButtonStyle {

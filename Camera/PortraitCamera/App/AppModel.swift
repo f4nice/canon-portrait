@@ -146,14 +146,6 @@ final class AppModel {
         addressText = CameraAddress.commonExample
     }
 
-    func connectionTrigger(_ source: CameraConnectSource, action: CameraConnectAction = .connect) -> CameraConnectTrigger {
-        let trigger = CameraConnectTrigger(source: source, action: action)
-        #if DEBUG
-        CameraConnectJournal.shared.triggered(trigger, phase: phase.rawValue)
-        #endif
-        return trigger
-    }
-
     func canConnect(_ trigger: CameraConnectTrigger) -> Bool {
         if let reason = connectionGate.connectRejection(at: trigger.uptime, connecting: phase == .connecting,
                                                         capturing: isCapturing) {

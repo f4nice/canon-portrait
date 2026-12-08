@@ -38,10 +38,14 @@ struct CameraConnectCheck {
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("journal.json")
         let journal = CameraConnectJournal(file: file)
-        journal.press(true)
-        journal.press(false)
+        let windowEventSequence = CameraInputSequence.next()
+        journal.press(true, lastTouchSeq: 12)
+        journal.press(false, lastTouchSeq: 12)
         let trigger = CameraConnectTrigger(source: .button, action: .connect)
-        journal.triggered(trigger, phase: "disconnected")
+        let viewID = UUID()
+        let input = CameraTriggerInput(lastTouchSeq: 12, lastTouchEndedAgoMs: 3, activeTouchCount: 0,
+                                       viewInstanceID: viewID, stackSymbols: ["fixture"], accessibility: ["voiceOver": "off"])
+        journal.triggered(trigger, phase: "disconnected", input: input)
         let connectionID = UUID()
         let context = journal.begin(trigger, connectionID: connectionID, phase: "disconnected", link: "Wi-Fi")
         precondition(context.flowSequence == 1 && context.triggerID == trigger.id)
@@ -63,6 +67,13 @@ struct CameraConnectCheck {
         let presses = receipt["presses"] as! [[String: Any]]
         precondition(presses.map { $0["event"] as! String } == ["press-down", "press-up"])
         precondition((presses[0]["uptime"] as! Double) <= (presses[1]["uptime"] as! Double))
+        let eventSequences = [windowEventSequence] + (presses + acceptedEvents + rejectedEvents).map { $0["seq"] as! Int }
+        precondition(zip(eventSequences, eventSequences.dropFirst()).allSatisfy { $0.0 < $0.1 })
+        precondition(presses[1]["lastTouchSeq"] as? Int == 12)
+        precondition(acceptedEvents[0]["lastTouchSeq"] as? Int == 12)
+        precondition(acceptedEvents[0]["viewInstanceID"] as? String == viewID.uuidString)
+        precondition(acceptedEvents[0]["stackSymbols"] as? [String] == ["fixture"])
+        precondition(acceptedEvents[0]["processInstanceID"] as? String == CameraInputSequence.processID.uuidString)
 
         let reopened = CameraConnectJournal(file: file)
         for _ in 0..<22 {

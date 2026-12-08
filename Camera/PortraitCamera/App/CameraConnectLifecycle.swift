@@ -2,6 +2,9 @@ import Foundation
 
 enum CameraConnectSource: String, Sendable {
     case button, addressSubmit, loginForm, fingerprint
+    #if DEBUG
+    case accessibility
+    #endif
 }
 
 enum CameraConnectAction: String, Sendable {
@@ -104,6 +107,28 @@ enum CameraAuthorizationDeadline {
 }
 
 #if DEBUG
+enum CameraInputSequence {
+    static let processID = UUID()
+    private static let lock = NSLock()
+    private static var value = 0
+
+    static func next() -> Int {
+        lock.withLock {
+            value += 1
+            return value
+        }
+    }
+}
+
+struct CameraTriggerInput {
+    let lastTouchSeq: Int?
+    let lastTouchEndedAgoMs: Double?
+    let activeTouchCount: Int
+    let viewInstanceID: UUID?
+    let stackSymbols: [String]
+    let accessibility: [String: String]
+}
+
 final class CameraConnectJournal: @unchecked Sendable {
     static let shared = CameraConnectJournal(file: FileManager.default
         .urls(for: .cachesDirectory, in: .userDomainMask).first?
@@ -113,6 +138,14 @@ final class CameraConnectJournal: @unchecked Sendable {
         let event: String
         let timestamp: TimeInterval
         let uptime: TimeInterval
+        let seq: Int?
+        let processInstanceID: UUID?
+        var lastTouchSeq: Int?
+        var lastTouchEndedAgoMs: Double?
+        var activeTouchCount: Int?
+        var viewInstanceID: UUID?
+        var stackSymbols: [String]?
+        var accessibility: [String: String]?
         var flowSequence: Int?
         var sessionSequence: Int?
         var connectionID: UUID?
@@ -123,6 +156,8 @@ final class CameraConnectJournal: @unchecked Sendable {
 
         init(_ event: String) {
             self.event = event
+            seq = CameraInputSequence.next()
+            processInstanceID = CameraInputSequence.processID
             timestamp = Date().timeIntervalSince1970
             uptime = ProcessInfo.processInfo.systemUptime
         }
@@ -156,17 +191,25 @@ final class CameraConnectJournal: @unchecked Sendable {
         archive.build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     }
 
-    func press(_ isPressed: Bool) {
+    func press(_ isPressed: Bool, lastTouchSeq: Int? = nil) {
         lock.withLock {
-            archive.presses = Array((archive.presses + [Event(isPressed ? "press-down" : "press-up")]).suffix(40))
+            var event = Event(isPressed ? "press-down" : "press-up")
+            event.lastTouchSeq = lastTouchSeq
+            archive.presses = Array((archive.presses + [event]).suffix(40))
             save()
         }
     }
 
-    func triggered(_ trigger: CameraConnectTrigger, phase: String) {
+    func triggered(_ trigger: CameraConnectTrigger, phase: String, input: CameraTriggerInput? = nil) {
         lock.withLock {
             var event = Event("trigger")
             event.phase = phase
+            event.lastTouchSeq = input?.lastTouchSeq
+            event.lastTouchEndedAgoMs = input?.lastTouchEndedAgoMs
+            event.activeTouchCount = input?.activeTouchCount
+            event.viewInstanceID = input?.viewInstanceID
+            event.stackSymbols = input?.stackSymbols
+            event.accessibility = input?.accessibility
             archive.attempts.append(Entry(triggerID: trigger.id, source: trigger.source.rawValue,
                                           action: trigger.action.rawValue, uptime: trigger.uptime, events: [event]))
             if archive.attempts.count > 20 { archive.attempts.removeFirst(archive.attempts.count - 20) }

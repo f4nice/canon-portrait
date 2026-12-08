@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG
+import UIKit
+#endif
 
 @main
 struct PortraitCameraApp: App {
@@ -15,6 +18,7 @@ struct PortraitCameraApp: App {
                 .environment(model)
                 .task {
                     #if DEBUG
+                    CameraInputTrace.shared.install(on: UIApplication.shared)
                     if CommandLine.arguments.contains(CameraDigestLogin.localCheckArgument) {
                         if !didCheckLocalLogin {
                             didCheckLocalLogin = true

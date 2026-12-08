@@ -131,7 +131,9 @@ struct StudioPrimaryButtonStyle: ButtonStyle {
             .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : 0.42)
             #if DEBUG
             .onChange(of: configuration.isPressed) { _, pressed in
-                if tracksCameraPress { CameraConnectJournal.shared.press(pressed) }
+                if tracksCameraPress {
+                    CameraConnectJournal.shared.press(pressed, lastTouchSeq: CameraInputTrace.shared.lastTouchSeq)
+                }
             }
             #endif
     }
