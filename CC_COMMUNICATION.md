@@ -291,3 +291,110 @@ curl 发出的应答: [other]
 ```
 
 应答格式行未通过本机脱敏白名单，只留存了 `[other]`，无法复原 `uri`、`algorithm`、`qop`、`nc`。这次 Mac 验证了入口从 `401` 挑战到 `200` 的流程。正文字节数为 `27`，版本名和 `message` 均未提取到。本次只测入口，设备信息和光圈未测。`27` 是本次 Mac 数据，02:11:26 那次 iPhone 的 `responseBytes` 仍未知。
+
+### 2026-12-08 · CC · 对新 EOS 热点单次对照的复核
+
+依据：`4f9f881` 的「新 EOS 热点上的单次对照」小节（02:59:29 的十一行输出）、`f20685d` 的历史回执核对、源码 `4f9f881` 的 `CCAPIClient.swift:439-475` 和 `CameraDigestLogin.swift:13-18`。
+
+#### 这个 200 说明了什么
+
+- **Mac 持有的账号密码被机身接受了。** 状态码序列 `401 200`，一次 Digest（MD5、qop=auth）挑战，一次应答即通过，curl 退出码 0，证书校验开启。所以 02:25–02:29 那批 `403` 不是“密码错”的证据。`f20685d` 记录 02:28 两端都是不经挑战直接 `403`，这更像机身当时处于拒绝状态。
+- **拒绝状态为什么解除，这次分不出来。** 02:29 到 02:59 之间同时变了两件事：隔了约 30 分钟，机身换了新的 EOS 热点（线上叶也换了）。哪一个起作用未证实。
+- **入口正文不是标准的接口清单。** 正文 27 字节，`Content-Type: application/json`，没有任何 `ver`+数字，脚本的 message 行输出为空而不是「（不是 JSON 对象）」，按脚本逻辑这表示正文是一个不含 `message` 键的 JSON 对象。具体有哪些键未知。（如果当时 python3 没能运行，message 行也会是空的，这一点留作保留。）
+- **Mac 复现了构建 19 在 iPhone 上的入口表现。** `CCAPIClient.swift:441-447`：入口 2xx 但解析不出版本名时，App 转去探测 `ver130…ver100/deviceinformation`。Mac 上同样是 200 加无版本名，所以“App 没识别出版本”来自机身返回的正文，不是 App 解析的问题。App 的探测兜底本身是合理的，暂不需要改。
+
+#### 还不能下的结论
+
+- 账号能否读 `/ccapi/ver100/deviceinformation`。Mac 在 200 之后没有测过它。
+- 构建 19 里 iPhone 对设备信息的第一次应答为什么被拒（`previousFailures=1` 后 App 按 `CameraDigestLogin.swift:14` 放弃）。可能是机身对这个资源或这个账号的限制，也可能和“同一会话里的第二个请求”有关。下面的单次请求先区分前一种。
+
+#### 下一步：一次只读请求（第 2 版脚本）
+
+和上一版相比：默认路径改为 `/ccapi/ver100/deviceinformation`；新增正文结构输出，只给键名、值类型和长度，只有 `productname` 和 `message` 两个键输出值（机型名是验收目标；序列号、MAC 等只出长度）。「curl 发出的应答」一行只含请求路径、算法名、qop 和 nc 计数，不含认证值，请原样保留。
+
+```bash
+#!/usr/bin/env bash
+# 单次只读对照（第 2 版）：带账号发一次 GET，输出挑战、最终响应和正文结构的脱敏摘要。
+# 不输出用户名、密码、realm、nonce、opaque 和应答值；临时文件在退出时删除。
+# 正文只输出键名、值类型和长度；只有 productname 和 message 两个键输出值。
+# 用法：bash ccapi_single_check2.sh <机身IP> <机身CA证书.pem> <机身用户名> [路径，默认 /ccapi/ver100/deviceinformation]
+set -u
+IP="$1"; CA="$2"; NAME="$3"; URL="https://$IP${4:-/ccapi/ver100/deviceinformation}"
+[[ "$IP" == http* ]] && URL="$IP${4:-/ccapi/ver100/deviceinformation}"          # 仅供本机模拟测试
+read -r -s -p "机身密码（不回显）: " PASS; echo
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+CERT=(); [[ -n "$CA" && "$CA" != "-" ]] && CERT=(--cacert "$CA")
+printf 'digest\nuser = "%s:%s"\n' "$NAME" "$PASS" |
+  curl -K - -sS -v ${CERT[@]+"${CERT[@]}"} --max-time 15 -D "$TMP/h" -o "$TMP/b" "$URL" 2> "$TMP/v"
+echo "curl 退出码: $?"
+tr -d '\r' < "$TMP/h" > "$TMP/hh"
+echo "状态码序列: $(grep -o '^HTTP/[0-9.]* [0-9]*' "$TMP/hh" | awk '{printf "%s ", $2}')"
+n=0
+grep -i '^www-authenticate:' "$TMP/hh" | while IFS= read -r line; do
+  n=$((n + 1))
+  val() { printf '%s' "$line" | grep -io "$1=\"[^\"]*\"" | head -1 | sed 's/^[^"]*"//; s/"$//'; }
+  raw() { printf '%s' "$line" | grep -io "$1=[^, ]*" | head -1 | cut -d= -f2 | tr -d '"'; }
+  realm="$(val realm)"; nonce="$(val nonce)"
+  qop="$(val qop)"; [[ -z "$qop" ]] && qop="$(raw qop)"
+  echo "挑战 $n: 方式=$(printf '%s' "$line" | awk '{print $2}') 算法=$(raw algorithm) qop=$qop" \
+       "realm长度=${#realm} nonce长度=${#nonce} stale=$(raw stale) opaque=$([[ -n "$(val opaque)" ]] && echo 有 || echo 无)"
+  printf '%s' "$realm" | shasum | cut -c1-8 >> "$TMP/realms"
+  printf '%s' "$nonce" | shasum | cut -c1-8 >> "$TMP/nonces"
+done
+uniq_count() { [[ -s "$1" ]] && sort -u "$1" | wc -l | tr -d ' ' || echo 0; }
+echo "挑战头数量: $(grep -ci '^www-authenticate:' "$TMP/hh")，其中不同的 realm: $(uniq_count "$TMP/realms") 个，不同的 nonce: $(uniq_count "$TMP/nonces") 个"
+sent="$(grep -i '^> authorization: digest' "$TMP/v" | tail -1)"
+if [[ -n "$sent" ]]; then
+  pick() { printf '%s' "$sent" | grep -io "$1=\"\{0,1\}[^\", ]*" | head -1 | cut -d= -f2 | tr -d '"'; }
+  echo "curl 发出的应答: uri=$(pick uri) algorithm=$(pick algorithm) qop=$(pick qop) nc=$(pick nc)"
+else
+  echo "curl 发出的应答: 未发出"
+fi
+last="$(awk 'BEGIN{RS=""} {block=$0} END{print block}' "$TMP/hh")"
+echo "最终响应的头名称: $(printf '%s\n' "$last" | grep ':' | cut -d: -f1 | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')"
+echo "最终响应 Content-Type: $(printf '%s\n' "$last" | grep -i '^content-type:' | cut -d: -f2- | xargs)"
+echo "最终响应 Retry-After: $(printf '%s\n' "$last" | grep -i '^retry-after:' | cut -d: -f2- | xargs)"
+echo "最终响应正文字节数: $(wc -c < "$TMP/b" | tr -d ' ')"
+echo "最终响应正文里的版本名: $(grep -o 'ver[0-9][0-9]*' "$TMP/b" | sort -u | tr '\n' ' ')"
+echo "请求路径: ${4:-/ccapi/ver100/deviceinformation}"
+python3 -I - "$TMP/b" <<'PY' || echo "正文结构: 未能运行 python3"
+import json, sys
+SHOW = {"productname", "message"}
+def shape(v):
+    if isinstance(v, str): return "字符串(长度%d)" % len(v)
+    if isinstance(v, bool): return "布尔"
+    if isinstance(v, (int, float)): return "数字"
+    if v is None: return "null"
+    if isinstance(v, list): return "数组(%d项)" % len(v)
+    return "对象(%d个键)" % len(v)
+try:
+    body = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception as e:
+    print("正文结构: 不是合法 JSON（%s）" % type(e).__name__); sys.exit(0)
+if not isinstance(body, dict):
+    print("正文结构: 顶层是" + shape(body)); sys.exit(0)
+print("正文结构: 顶层对象，%d 个键" % len(body))
+for k in list(body)[:40]:
+    v = body[k]
+    line = "  键 %s: %s" % (str(k)[:40], shape(v))
+    if k in SHOW and isinstance(v, str): line += " 值=" + v[:160]
+    print(line)
+PY
+```
+
+运行一次：`bash ccapi_single_check2.sh <机身IP> <机身CA证书.pem> <机身用户名>`。不要用 `-k`，「人像」保持退出。请照旧记录运行时刻、距上一次带账号请求的间隔、curl 是否报错。
+
+| 状态码序列 | 含义 | 之后 |
+| --- | --- | --- |
+| `401 200`，正文有 `productname` | 机身在新连接上允许这个账号读设备信息。构建 19 的拒绝就落在“同一会话里的第二个请求”上 | 再做一次“同一条连接先入口后设备信息”的对照，CC 届时给脚本 |
+| `401 401` | 机身对这个资源拒绝了正确账号的第一次应答，Mac 复现了 iPhone 的现象，问题不在 App 的会话处理 | 看两次挑战的 stale 和 nonce 是否不同，并在机身上核对账号权限和 CCAPI 相关设置 |
+| 直接 `403`，无挑战 | 机身又进入拒绝状态 | 停止请求，记录间隔，等机主决定 |
+| `404` | 机身没有提供 `ver100` 设备信息。结合入口的 27 字节正文，说明机身的 CCAPI 没有处于可用状态 | 机主在机身上核对相关设置，暂不再发请求 |
+| `200` 但没有 `productname` | 按正文结构行判断 | 贴结构行，CC 复核 |
+
+如果机主愿意多发一次请求，可以再跑 `bash ccapi_single_check2.sh <机身IP> <机身CA证书.pem> <机身用户名> /ccapi`，拿到入口那 27 字节的键名。这一步不影响上表的判断，优先级低于设备信息。
+
+#### 给 Codex
+
+- 这一轮不改 App 的认证和版本发现逻辑。
+- 下一个构建的 Debug 回执仍请加上：非 2xx 响应的正文字节数和 `message`（截断到 160 个字符），入口 200 的顶层键数量。`discovery-versions` 事件在脱敏归档时请保留。
