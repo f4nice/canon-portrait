@@ -33,7 +33,13 @@ final class AppModel {
         saved: UserDefaults.standard.string(forKey: CameraAddress.configuredOriginKey),
         paired: (try? CameraTrustProfile.load())?.origin
     )
-    var preferredLink: CameraLink = .automatic
+    var preferredLink = CameraLink.restored() {
+        didSet { preferredLink.persist() }
+    }
+    private var connectionGate = CameraConnectGate()
+    #if DEBUG
+    private var activeConnectContext: CameraConnectContext?
+    #endif
     private(set) var activeLink: CameraLink?
     private var usb: USBCameraSession?
     private(set) var usbControlChecks = false
@@ -140,8 +146,34 @@ final class AppModel {
         addressText = CameraAddress.commonExample
     }
 
-    func connect() async {
-        guard phase != .connecting, !isCapturing else { return }
+    func connectionTrigger(_ source: CameraConnectSource, action: CameraConnectAction = .connect) -> CameraConnectTrigger {
+        let trigger = CameraConnectTrigger(source: source, action: action)
+        #if DEBUG
+        CameraConnectJournal.shared.triggered(trigger, phase: phase.rawValue)
+        #endif
+        return trigger
+    }
+
+    func canConnect(_ trigger: CameraConnectTrigger) -> Bool {
+        if let reason = connectionGate.connectRejection(at: trigger.uptime, connecting: phase == .connecting,
+                                                        capturing: isCapturing) {
+            recordRejectedConnection(trigger, reason: reason.rawValue)
+            return false
+        }
+        return true
+    }
+
+    func recordRejectedConnection(_ trigger: CameraConnectTrigger, reason: String) {
+        #if DEBUG
+        CameraConnectJournal.shared.record("ignored", triggerID: trigger.id, connectionID: connectionID,
+                                           phase: phase.rawValue, link: preferredLink.rawValue, result: reason)
+        #endif
+    }
+
+    func connect(trigger: CameraConnectTrigger) async {
+        guard canConnect(trigger) else { return }
+        connectionGate.begin(at: ProcessInfo.processInfo.systemUptime)
+        let preference = preferredLink
         pendingCameraPin = nil
         cameraLoginOrigin = nil
         invalidateFollow(reason: "正在连接，建立新照片基线。")
@@ -149,6 +181,25 @@ final class AppModel {
         stopLiveView()
         connectionID = UUID()
         let requestedConnectionID = connectionID
+        #if DEBUG
+        let context = CameraConnectJournal.shared.begin(trigger, connectionID: requestedConnectionID,
+                                                        phase: phase.rawValue, link: preference.rawValue)
+        activeConnectContext = context
+        #else
+        let context: CameraConnectContext? = nil
+        #endif
+        defer {
+            let current = requestedConnectionID == connectionID
+            if current {
+                connectionGate.finish(at: ProcessInfo.processInfo.systemUptime, failed: phase == .failed)
+            }
+            #if DEBUG
+            if current { activeConnectContext = nil }
+            CameraConnectJournal.shared.record("flow-finished", triggerID: nil, context: context,
+                                               connectionID: requestedConnectionID, phase: phase.rawValue,
+                                               result: current ? phase.rawValue : "superseded")
+            #endif
+        }
         clearLiveViewAnalysis()
         let previous = client
         client = nil
@@ -166,14 +217,24 @@ final class AppModel {
         await previous?.shutdown()
         guard requestedConnectionID == connectionID, phase == .connecting else { return }
 
-        let preference = preferredLink
         var usbIssue: String?
-        if preference != .wifi {
+        if let discoveryTime = preference.usbDiscoveryTime {
             let candidate = USBCameraSession()
             usb = candidate
             connectionDetail = "正在查找 USB 佳能相机…"
+            #if DEBUG
+            CameraConnectJournal.shared.record("usb-start", triggerID: nil, context: context)
+            #endif
             do {
-                try await candidate.open(discoveryTime: .seconds(preference == .automatic ? 2 : 6))
+                try await candidate.open(discoveryTime: discoveryTime) { authorization in
+                    #if DEBUG
+                    CameraConnectJournal.shared.record("usb-authorization", triggerID: nil, context: context,
+                                                       authorization: authorization)
+                    #endif
+                }
+                #if DEBUG
+                CameraConnectJournal.shared.record("usb-result", triggerID: nil, context: context, result: "opened")
+                #endif
                 guard requestedConnectionID == connectionID, phase == .connecting else { candidate.close(); return }
                 candidate.onRemoval = { [weak self] in
                     guard let self, self.connectionID == requestedConnectionID else { return }
@@ -188,10 +249,15 @@ final class AppModel {
                 return
             } catch {
                 candidate.close()
+                #if DEBUG
+                CameraConnectJournal.shared.record("usb-result", triggerID: nil, context: context,
+                                                   result: (error as? USBLinkError)?.diagnosticCode
+                                                       ?? (error is CancellationError ? "cancelled" : "failed"))
+                #endif
                 guard requestedConnectionID == connectionID, phase == .connecting else { return }
                 usb = nil
                 usbIssue = error.localizedDescription
-                if preference == .usb {
+                if !preference.allowsWiFi {
                     phase = .failed
                     connectionDetail = usbIssue
                     return
@@ -199,11 +265,14 @@ final class AppModel {
             }
         }
         connectionDetail = "正在验证 Wi-Fi 相机的 CCAPI 地址…"
+        #if DEBUG
+        CameraConnectJournal.shared.record("wifi-start", triggerID: nil, context: context)
+        #endif
         do {
             let root = try CameraAddress.rootURL(from: addressText)
             // Remember the submitted origin even when discovery times out.
             UserDefaults.standard.set(CameraAddress.displayString(for: root), forKey: CameraAddress.configuredOriginKey)
-            let connected = try await CCAPIClient.connect(root: root)
+            let connected = try await CCAPIClient.connect(root: root, context: context)
             let newDevice = await connected.device()
             let newSettings = await connected.currentSettings()
             guard requestedConnectionID == connectionID, phase == .connecting else {
@@ -234,7 +303,8 @@ final class AppModel {
             if let issue = error as? CameraPairingFailure, case .confirmation(let pin) = issue {
                 pendingCameraPin = pin
             }
-            let needsLogin = error as? CCAPIError == .unauthorized || error is CameraLoginFailure
+            let cameraError = error as? CCAPIError
+            let needsLogin = cameraError == .unauthorized || cameraError == .loginRequired || error is CameraLoginFailure
             if needsLogin,
                let origin = try? CameraAddress.rootURL(from: addressText),
                let profile = try? CameraTrustProfile.load(),
@@ -255,18 +325,27 @@ final class AppModel {
         try CameraDigestLogin.save(username: username, password: password, for: profile)
     }
 
-    func confirmCameraPin(_ pin: CameraPeerPin) async {
-        guard pendingCameraPin == pin else { return }
+    func confirmCameraPin(_ pin: CameraPeerPin, trigger: CameraConnectTrigger) async {
+        guard canConnect(trigger) else { return }
+        guard pendingCameraPin == pin else {
+            recordRejectedConnection(trigger, reason: "pairing-no-longer-pending")
+            return
+        }
         pendingCameraPin = nil
         guard let origin = try? CameraAddress.rootURL(from: addressText),
               origin.host?.lowercased() == pin.origin.host?.lowercased(), origin.scheme == "https",
               origin.port == (pin.origin.port ?? 443) else {
             connectionDetail = "地址已更改，请重新连接。"
+            recordRejectedConnection(trigger, reason: "pairing-address-changed")
             return
         }
         do { try pin.confirm(in: .standard) }
-        catch { connectionDetail = error.localizedDescription; return }
-        await connect()
+        catch {
+            connectionDetail = error.localizedDescription
+            recordRejectedConnection(trigger, reason: "pairing-confirmation-failed")
+            return
+        }
+        await connect(trigger: trigger)
     }
 
     func inspectUSBControls() async {
@@ -289,7 +368,18 @@ final class AppModel {
         }
     }
 
-    func disconnect() {
+    func disconnect(trigger: CameraConnectTrigger? = nil) {
+        if let trigger,
+           let reason = connectionGate.cancelRejection(at: trigger.uptime, connecting: phase == .connecting) {
+            recordRejectedConnection(trigger, reason: reason.rawValue)
+            return
+        }
+        #if DEBUG
+        CameraConnectJournal.shared.record("disconnect", triggerID: trigger?.id, context: activeConnectContext,
+                                           connectionID: connectionID, phase: phase.rawValue, link: preferredLink.rawValue)
+        activeConnectContext = nil
+        #endif
+        connectionGate.finish(at: ProcessInfo.processInfo.systemUptime, failed: false)
         invalidateFollow(reason: "已断开，停止接收和自动调参。")
         stopLiveView()
         connectionID = UUID()
@@ -996,7 +1086,7 @@ final class AppModel {
     }
 }
 
-enum ConnectionPhase: Equatable {
+enum ConnectionPhase: String, Equatable {
     case disconnected
     case connecting
     case connected

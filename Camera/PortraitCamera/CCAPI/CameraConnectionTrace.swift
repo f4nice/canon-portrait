@@ -1,24 +1,41 @@
 #if DEBUG && canImport(Network) && canImport(Security)
+import CryptoKit
 import Foundation
 import Network
 
-/// One bounded discovery receipt. Camera credentials, certificate data and headers never enter it.
+/// One bounded discovery receipt. Authentication values, certificates and full local addresses are excluded.
 final class CameraConnectionTrace: @unchecked Sendable {
     private static let writer = DispatchQueue(label: "camera.discovery.trace")
     private static var newest: UUID?
+    private static let localAddressKey = "camera.debug.previousLocalAddress"
+    private static let localAddressSaltKey = "camera.debug.localAddressSalt"
     private let id = UUID()
     private let origin: URL
     private let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
     private var events = [[String: Any]]()
     private var receipt = [String: Any]()
+    private var previousAddressDigest: Data?
+    private var localAddressSalt = Data()
+    private var storedLocalAddress = false
 
-    init(root: URL, hasAnchor: Bool, hasLogin: Bool) {
+    init(root: URL, hasAnchor: Bool, hasLogin: Bool, flowSequence: Int?, sessionSequence: Int?) {
         origin = root
         Self.writer.sync {
             Self.newest = id
             receipt = ["attempt": id.uuidString, "started": Date().timeIntervalSince1970,
                        "host": root.host ?? "", "port": root.port ?? (root.scheme == "https" ? 443 : 80),
                        "rootInstalled": hasAnchor, "loginProvisioned": hasLogin]
+            receipt["build"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+            receipt["flowSequence"] = flowSequence
+            receipt["sessionSequence"] = sessionSequence
+            let defaults = UserDefaults.standard
+            if let salt = defaults.data(forKey: Self.localAddressSaltKey) {
+                localAddressSalt = salt
+            } else {
+                localAddressSalt = Data(UUID().uuidString.utf8)
+                defaults.set(localAddressSalt, forKey: Self.localAddressSaltKey)
+            }
+            previousAddressDigest = defaults.data(forKey: Self.localAddressKey)
         }
         event("session-created")
         monitor.pathUpdateHandler = { [weak self] path in
@@ -37,6 +54,61 @@ final class CameraConnectionTrace: @unchecked Sendable {
             info["localNetworkDenied"] = path.unsatisfiedReason == .localNetworkDenied
         }
         return info
+    }
+
+    static func responseHeaders(_ response: HTTPURLResponse) -> [String: Any] {
+        let challenge = response.value(forHTTPHeaderField: "WWW-Authenticate")
+        let schemes = challenge.map(CameraAuthChallengeDiagnostic.summaries(in:))?
+            .compactMap { $0["scheme"] as? String } ?? []
+        var fields: [String: Any] = [
+            "responseHeaderNames": response.allHeaderFields.keys.map { String(describing: $0).lowercased() }.sorted(),
+            "wwwAuthenticatePresent": challenge != nil,
+            "wwwAuthenticateSchemes": schemes
+        ]
+        if let contentType = response.value(forHTTPHeaderField: "Content-Type") {
+            let mediaType = contentType.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces)
+            if let mediaType, mediaType.utf8.count <= 96, mediaType.contains("/") { fields["contentType"] = mediaType }
+        }
+        if let retryAfter = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces),
+           retryAfter.utf8.count <= 64 {
+            if let seconds = Int(retryAfter), seconds >= 0 {
+                fields["retryAfter"] = retryAfter
+            } else {
+                let date = DateFormatter()
+                date.locale = Locale(identifier: "en_US_POSIX")
+                date.timeZone = TimeZone(secondsFromGMT: 0)
+                date.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+                if date.date(from: retryAfter) != nil { fields["retryAfter"] = retryAfter }
+            }
+        }
+        return fields
+    }
+
+    static func localAddressParts(_ address: String?) -> (bytes: Data, lastSegment: String)? {
+        guard let address else { return nil }
+        if let v4 = IPv4Address(address), let last = v4.rawValue.last {
+            return (v4.rawValue, String(last))
+        }
+        let withoutZone = address.split(separator: "%", maxSplits: 1).first.map(String.init) ?? address
+        if let v6 = IPv6Address(withoutZone) {
+            let last = Array(v6.rawValue.suffix(2))
+            return (v6.rawValue, String(UInt16(last[0]) << 8 | UInt16(last[1]), radix: 16))
+        }
+        return nil
+    }
+
+    func localAddressFields(_ address: String?) -> [String: Any] {
+        guard let parts = Self.localAddressParts(address) else { return [:] }
+        return Self.writer.sync {
+            let digest = Data(HMAC<SHA256>.authenticationCode(for: parts.bytes, using: SymmetricKey(data: localAddressSalt)))
+            var fields: [String: Any] = ["localAddressLastSegment": parts.lastSegment]
+            if let previousAddressDigest { fields["localAddressMatchesPrevious"] = digest == previousAddressDigest }
+            if Self.newest == id, !storedLocalAddress {
+                storedLocalAddress = true
+                UserDefaults.standard.set(digest, forKey: Self.localAddressKey)
+            }
+            return fields
+        }
     }
 
     static func errorFields(_ error: NSError, depth: Int = 0) -> [String: Any] {

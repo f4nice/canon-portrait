@@ -30,8 +30,8 @@ actor CCAPIClient {
     static let skipLoginDefaultsKey = "camera.debugSkipLogin"
     #endif
 
-    static func connect(root: URL) async throws -> CCAPIClient {
-        let session = try makeSession(for: root)
+    static func connect(root: URL, context: CameraConnectContext? = nil) async throws -> CCAPIClient {
+        let session = try makeSession(for: root, context: context)
         do {
             return try await connect(root: root, session: session)
         } catch {
@@ -488,9 +488,15 @@ actor CCAPIClient {
 
     private static func fetchDevice(session: URLSession, root: URL) async throws -> CCAPIDevice {
         let info = try await perform(session: session, root: root, path: deviceInformationPath, method: "GET", timeout: 18)
+        #if canImport(Security)
+        let digest = (session.delegate as? CCAPISessionDelegate)?.deviceDigest
+        #else
+        let digest: (challenged: Bool, answered: Bool)? = nil
+        #endif
+        if let error = CCAPIError.deviceAuthentication(status: info.status, challenged: digest?.challenged == true,
+                                                       answered: digest?.answered == true) { throw error }
         switch info.status {
         case 200...299: break
-        case 401, 403: throw CCAPIError.unauthorized
         case 404: throw CCAPIError.notCCAPI
         default: throw CCAPIError.requestFailed(status: info.status, message: CCAPIParsing.message(in: info.data))
         }
@@ -526,21 +532,8 @@ actor CCAPIClient {
                                   "sessionResourceTimeout": session.configuration.timeoutIntervalForResource])
         #endif
         do {
-            let (data, response) = try await load(request, session: session)
+            let (data, response) = try await load(request, session: session, traceSuccess: true)
             guard let http = response as? HTTPURLResponse else { throw CCAPIError.unexpectedResponse }
-            #if DEBUG && canImport(Security)
-            var fields: [String: Any] = ["url": url.absoluteString, "path": path, "status": http.statusCode]
-            if path == deviceInformationPath || path == "/ccapi" {
-                fields["responseBytes"] = data.count
-                if !(200...299).contains(http.statusCode), let message = CCAPIParsing.message(in: data) {
-                    let login = (session.delegate as? CCAPISessionDelegate)?.cameraLogin
-                    let secrets = [login?.username, login?.password].compactMap { $0 }.filter { !$0.isEmpty }
-                    fields["message"] = secrets.contains(where: { message.contains($0) })
-                        ? "<omitted>" : String(message.prefix(160))
-                }
-            }
-            trace?.event("response", fields)
-            #endif
             return (http.statusCode, data)
         } catch let error as CCAPIError {
             throw error
@@ -559,12 +552,30 @@ actor CCAPIClient {
         }
     }
 
-    private static func load(_ request: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
+    private static func load(_ request: URLRequest, session: URLSession,
+                             traceSuccess: Bool = false) async throws -> (Data, URLResponse) {
         let result = try await session.data(for: request)
         #if DEBUG && canImport(Security)
-        if let path = request.url?.path, let http = result.1 as? HTTPURLResponse, http.statusCode == 401 {
-            (session.delegate as? CCAPISessionDelegate)?.recordAuthenticationChallenge(
-                path: path, response: http, source: "final-response")
+        if let url = request.url, let http = result.1 as? HTTPURLResponse,
+           let delegate = session.delegate as? CCAPISessionDelegate {
+            if http.statusCode == 401 {
+                delegate.recordAuthenticationChallenge(path: url.path, response: http, source: "final-response")
+            }
+            let successful = (200...299).contains(http.statusCode)
+            if traceSuccess || !successful {
+                var fields: [String: Any] = ["url": url.absoluteString, "path": url.path, "status": http.statusCode,
+                                             "responseBytes": result.0.count]
+                if !successful {
+                    fields.merge(CameraConnectionTrace.responseHeaders(http)) { _, new in new }
+                    if let message = CCAPIParsing.message(in: result.0) {
+                        let secrets = [delegate.cameraLogin?.username, delegate.cameraLogin?.password]
+                            .compactMap { $0 }.filter { !$0.isEmpty }
+                        fields["message"] = secrets.contains(where: { message.contains($0) })
+                            ? "<omitted>" : String(message.prefix(160))
+                    }
+                }
+                delegate.trace?.event("response", fields)
+            }
         }
         #endif
         return result
@@ -575,6 +586,10 @@ actor CCAPIClient {
         #if canImport(Security)
         guard let delegate = session.delegate as? CCAPISessionDelegate else { return mapped }
         if let failure = delegate.pairingFailure { return failure }
+        #if DEBUG
+        if delegate.cancelledForSkippedLogin && (error.code == .cancelled || error.code == .userCancelledAuthentication
+            || error.code == .userAuthenticationRequired) { return CCAPIError.loginRequired }
+        #endif
         if mapped == .cameraCertificate, let paired = delegate.pairedElsewhere {
             return CCAPIError.addressNotPaired(paired: paired)
         }
@@ -582,7 +597,7 @@ actor CCAPIClient {
         return mapped
     }
 
-    private static func makeSession(for root: URL) throws -> URLSession {
+    private static func makeSession(for root: URL, context: CameraConnectContext?) throws -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCredentialStorage = nil
         configuration.allowsCellularAccess = false
@@ -593,12 +608,13 @@ actor CCAPIClient {
         #if canImport(Security)
         #if DEBUG
         let skipLogin = UserDefaults.standard.bool(forKey: skipLoginDefaultsKey)
+        delegate.skipLogin = skipLogin
         #endif
         if root.scheme?.lowercased() == "https", let host = root.host, let profile = try CameraTrustProfile.load() {
             if profile.matches(host: host, port: root.port ?? 443) {
                 delegate.cameraTrust = profile
                 #if DEBUG
-                if !skipLogin { delegate.cameraLogin = try CameraDigestLogin.load(for: profile) }
+                if !skipLogin { delegate.cameraLogin = try CameraDigestLogin.load(for: profile, flowSequence: context?.flowSequence) }
                 #else
                 delegate.cameraLogin = try CameraDigestLogin.load(for: profile)
                 #endif
@@ -608,8 +624,13 @@ actor CCAPIClient {
             }
         }
         #if DEBUG
-        delegate.trace = CameraConnectionTrace(root: root, hasAnchor: delegate.cameraTrust != nil, hasLogin: delegate.cameraLogin != nil)
-        if skipLogin { delegate.trace?.event("login-skipped", ["loginProvisioned": false]) }
+        let sessionSequence = context.map { CameraConnectJournal.shared.sessionCreated($0) }
+        delegate.trace = CameraConnectionTrace(root: root, hasAnchor: delegate.cameraTrust != nil, hasLogin: delegate.cameraLogin != nil,
+                                               flowSequence: context?.flowSequence, sessionSequence: sessionSequence)
+        if skipLogin {
+            CameraDigestLogin.recordSkippedLogin(flowSequence: context?.flowSequence)
+            delegate.trace?.event("login-skipped", ["loginProvisioned": false])
+        }
         #endif
         #endif
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
@@ -651,11 +672,19 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
     private let decisionLock = NSLock()
     private var failure: CameraPairingFailure?
     fileprivate var pairingFailure: CameraPairingFailure? { decisionLock.withLock { failure } }
+    private var deviceChallenge = false
+    private var deviceAnswer = false
+    fileprivate var deviceDigest: (challenged: Bool, answered: Bool) {
+        decisionLock.withLock { (deviceChallenge, deviceAnswer) }
+    }
     /// Display address of the stored pairing when the session's own address has none.
     fileprivate var pairedElsewhere: String?
 
     #if DEBUG
     fileprivate var trace: CameraConnectionTrace?
+    fileprivate var skipLogin = false
+    private var skippedLoginChallenge = false
+    fileprivate var cancelledForSkippedLogin: Bool { decisionLock.withLock { skippedLoginChallenge } }
     private var systemDigestAnswers = 0
 
     fileprivate func recordAuthenticationChallenge(path: String, response: HTTPURLResponse?, source: String) {
@@ -686,16 +715,24 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
                 recordAuthenticationChallenge(path: path, response: response, source: "transaction")
             }
         }
-        guard path == "/ccapi" || path == CCAPIClient.deviceInformationPath else { return }
+        guard let trace else { return }
         let transactions: [[String: Any]] = metrics.transactionMetrics.map { metric in
             var result: [String: Any] = ["proxy": metric.isProxyConnection, "reused": metric.isReusedConnection,
                                          "connectStart": metric.connectStartDate != nil, "connectEnd": metric.connectEndDate != nil,
                                          "tlsStart": metric.secureConnectionStartDate != nil, "tlsEnd": metric.secureConnectionEndDate != nil,
-                                         "requestStart": metric.requestStartDate != nil, "responseStart": metric.responseStartDate != nil]
-            if let response = metric.response as? HTTPURLResponse { result["status"] = response.statusCode }
+                                         "requestStart": metric.requestStartDate != nil, "responseStart": metric.responseStartDate != nil,
+                                         "authorizationHeaderPresent": metric.request.value(forHTTPHeaderField: "Authorization") != nil]
+            result.merge(trace.localAddressFields(metric.localAddress)) { _, new in new }
+            if let response = metric.response as? HTTPURLResponse {
+                result["status"] = response.statusCode
+                if !(200...299).contains(response.statusCode) {
+                    result.merge(CameraConnectionTrace.responseHeaders(response)) { _, new in new }
+                }
+            }
             return result
         }
-        trace?.event("metrics", ["path": path, "transactions": transactions], summary: ["transactions": transactions])
+        trace.event("metrics", ["path": path, "transactions": transactions],
+                    summary: path == CCAPIClient.deviceInformationPath ? ["transactions": transactions] : [:])
     }
     #endif
 
@@ -713,6 +750,9 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
                         _ complete: (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
         let isTrust = space.authenticationMethod == NSURLAuthenticationMethodServerTrust
+        let isDigest = space.authenticationMethod == NSURLAuthenticationMethodHTTPDigest
+        let deviceDigestChallenge = !space.isProxy() && isDigest && path == CCAPIClient.deviceInformationPath
+        if deviceDigestChallenge { decisionLock.withLock { deviceChallenge = true } }
         #if DEBUG
         var fields: [String: Any] = ["level": level, "method": space.authenticationMethod, "host": space.host,
                                      "port": space.port, "previousFailures": challenge.previousFailureCount]
@@ -742,14 +782,28 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
             label = "performDefaultHandling"
         } else if let login = cameraLogin?.credential(for: space, failures: challenge.previousFailureCount) {
             credential = login
-            #if DEBUG
-            decisionLock.withLock { systemDigestAnswers += 1 }
-            #endif
+            decisionLock.withLock {
+                if deviceDigestChallenge { deviceAnswer = true }
+                #if DEBUG
+                systemDigestAnswers += 1
+                #endif
+            }
             disposition = .useCredential
             label = "useCredential"
         } else {
+            #if DEBUG
+            if skipLogin && deviceDigestChallenge {
+                decisionLock.withLock { skippedLoginChallenge = true }
+                disposition = .cancelAuthenticationChallenge
+                label = "cancelAuthenticationChallenge"
+            } else {
+                disposition = .rejectProtectionSpace
+                label = "rejectProtectionSpace"
+            }
+            #else
             disposition = .rejectProtectionSpace
             label = "rejectProtectionSpace"
+            #endif
         }
         #if DEBUG
         var decision = fields
@@ -775,3 +829,36 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
         completionHandler(nil)
     }
 }
+
+#if DEBUG && CAMERA_CONNECT_CHECK && canImport(Security)
+extension CCAPIClient {
+    // Build-only fixture; the task is never resumed and no camera is contacted.
+    nonisolated static func checkDebugSkippedDigestChallenge() -> CCAPIError? {
+        let url = URL(string: "https://192.0.2.44/ccapi/ver100/deviceinformation")!
+        let delegate = CCAPISessionDelegate()
+        delegate.skipLogin = true
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: url)
+        let space = URLProtectionSpace(host: "192.0.2.44", port: 443, protocol: "https", realm: "fixture",
+                                       authenticationMethod: NSURLAuthenticationMethodHTTPDigest)
+        final class Sender: NSObject, URLAuthenticationChallengeSender {
+            func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) { }
+            func continueWithoutCredential(for challenge: URLAuthenticationChallenge) { }
+            func cancel(_ challenge: URLAuthenticationChallenge) { }
+            func performDefaultHandling(for challenge: URLAuthenticationChallenge) { }
+            func rejectProtectionSpaceAndContinue(with challenge: URLAuthenticationChallenge) { }
+        }
+        let challenge = URLAuthenticationChallenge(protectionSpace: space, proposedCredential: nil,
+                                                    previousFailureCount: 0, failureResponse: nil,
+                                                    error: nil, sender: Sender())
+        var disposition: URLSession.AuthChallengeDisposition?
+        delegate.urlSession(session, task: task, didReceive: challenge) { value, credential in
+            precondition(credential == nil)
+            disposition = value
+        }
+        guard disposition == .cancelAuthenticationChallenge else { return nil }
+        return failure(for: URLError(.cancelled), session: session) as? CCAPIError
+    }
+}
+#endif

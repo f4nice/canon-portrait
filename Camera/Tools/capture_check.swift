@@ -164,7 +164,7 @@ private struct CaptureCheck {
         let devicePath = "/ccapi/ver100/deviceinformation"
         let batteryPath = "/ccapi/ver100/devicestatus/battery"
         let deviceFailures: [(CaptureScenario, CCAPIError)] = [
-            (.discoveryLoginRejected, .unauthorized), (.deviceFailure(403), .unauthorized),
+            (.discoveryLoginRejected, .loginRequired), (.deviceFailure(403), .cameraTemporarilyRefused),
             (.deviceFailure(404), .notCCAPI)
         ]
         for (scenario, expectedError) in deviceFailures {

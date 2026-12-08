@@ -125,9 +125,9 @@ struct CameraDigestLogin: Codable {
         return bytes
     }
 
-    static func load(for profile: CameraTrustProfile) throws -> Self? {
+    static func load(for profile: CameraTrustProfile, flowSequence: Int? = nil) throws -> Self? {
         #if DEBUG
-        return try inspect(mode: "connection") { record in try load(for: profile, record: record) }
+        return try inspect(mode: "connection", flowSequence: flowSequence) { record in try load(for: profile, record: record) }
         #else
         return try load(for: profile, record: { _, _ in })
         #endif
@@ -227,19 +227,28 @@ struct CameraDigestLogin: Codable {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         let timestamp = Date().timeIntervalSince1970
         let mode: String
+        let flowSequence: Int?
         var events: [Event] = []
         var result = "failed"
         var failedStep: CameraLoginStep?
     }
 
-    private static func inspect(mode: String, body: (Record) throws -> Self?) throws -> Self? {
-        var receipt = CheckReceipt(mode: mode)
-        defer {
-            if let caches = try? stagingFile().deletingLastPathComponent(),
-               let bytes = try? JSONEncoder().encode(receipt) {
-                try? bytes.write(to: caches.appendingPathComponent("camera-login-check.json"), options: .atomic)
-            }
+    static func recordSkippedLogin(flowSequence: Int?) {
+        var receipt = CheckReceipt(mode: "connection", flowSequence: flowSequence)
+        receipt.result = "skipped"
+        write(receipt)
+    }
+
+    private static func write(_ receipt: CheckReceipt) {
+        if let caches = try? stagingFile().deletingLastPathComponent(),
+           let bytes = try? JSONEncoder().encode(receipt) {
+            try? bytes.write(to: caches.appendingPathComponent("camera-login-check.json"), options: .atomic)
         }
+    }
+
+    private static func inspect(mode: String, flowSequence: Int? = nil, body: (Record) throws -> Self?) throws -> Self? {
+        var receipt = CheckReceipt(mode: mode, flowSequence: flowSequence)
+        defer { write(receipt) }
 
         do {
             let login = try body { step, code in

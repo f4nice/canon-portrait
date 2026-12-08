@@ -115,6 +115,9 @@ struct StudioConnectionBadge: View {
 
 struct StudioPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    #if DEBUG
+    var tracksCameraPress = false
+    #endif
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -126,6 +129,11 @@ struct StudioPrimaryButtonStyle: ButtonStyle {
             .background(StudioTheme.accent, in: RoundedRectangle(cornerRadius: 14))
             .contentShape(RoundedRectangle(cornerRadius: 14))
             .opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : 0.42)
+            #if DEBUG
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if tracksCameraPress { CameraConnectJournal.shared.press(pressed) }
+            }
+            #endif
     }
 }
 

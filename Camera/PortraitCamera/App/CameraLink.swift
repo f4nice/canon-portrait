@@ -5,7 +5,27 @@ enum CameraLink: String, CaseIterable, Identifiable {
     case usb = "USB"
     case wifi = "Wi-Fi"
 
+    private static let preferenceKey = "camera.preferredLink"
+
     var id: Self { self }
+
+    var usbDiscoveryTime: Duration? {
+        switch self {
+        case .automatic: return .seconds(2)
+        case .usb: return .seconds(6)
+        case .wifi: return nil
+        }
+    }
+
+    var allowsWiFi: Bool { self != .usb }
+
+    static func restored(from defaults: UserDefaults = .standard) -> Self {
+        defaults.string(forKey: preferenceKey).flatMap(Self.init(rawValue:)) ?? .automatic
+    }
+
+    func persist(in defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.preferenceKey)
+    }
 }
 
 /// The same event, age, deduplication and rendering rules apply to both links.

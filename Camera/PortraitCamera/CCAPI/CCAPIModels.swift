@@ -83,6 +83,8 @@ enum CCAPIError: Error, Equatable {
     case cameraCertificate
     case addressNotPaired(paired: String)
     case insecureHTTPBlocked
+    case loginRequired
+    case cameraTemporarilyRefused
     case unauthorized
     case requestFailed(status: Int, message: String?)
     case notCCAPI
@@ -93,6 +95,14 @@ enum CCAPIError: Error, Equatable {
     case invalidContentLocator
     case settingAcceptedUnconfirmed
     case settingReadbackMismatch
+
+    static func deviceAuthentication(status: Int, challenged: Bool, answered: Bool) -> Self? {
+        switch status {
+        case 401: return answered ? .unauthorized : .loginRequired
+        case 403: return challenged ? .requestFailed(status: 403, message: nil) : .cameraTemporarilyRefused
+        default: return nil
+        }
+    }
 
     var userMessage: String {
         switch self {
@@ -110,6 +120,10 @@ enum CCAPIError: Error, Equatable {
             return "无法验证机身的 HTTPS 证书。请核对机身地址、日期和已配对的相机证书。"
         case .insecureHTTPBlocked:
             return "系统拦截了明文 HTTP。请使用相机的局域网地址。"
+        case .loginRequired:
+            return "需要输入机身 CCAPI 账号。"
+        case .cameraTemporarilyRefused:
+            return "机身暂时拒绝连接，请稍后再试，不要连续点。"
         case .unauthorized:
             return "机身拒绝了 CCAPI 登录。请核对相机「用户认证 → 编辑帐户」中的用户名和密码。"
         case .requestFailed(let status, let message):

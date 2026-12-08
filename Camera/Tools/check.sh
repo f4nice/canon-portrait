@@ -34,12 +34,19 @@ compile_and_run() {
 }
 
 ccapi_sources=(
+    Camera/PortraitCamera/App/CameraConnectLifecycle.swift
     Camera/PortraitCamera/CCAPI/CameraConnectionTrace.swift
     Camera/PortraitCamera/CCAPI/CameraDigestLogin.swift
     Camera/PortraitCamera/CCAPI/CameraTrustProfile.swift
     Camera/PortraitCamera/CCAPI/CCAPIModels.swift
     Camera/PortraitCamera/CCAPI/CCAPIParsing.swift
 )
+
+compile_and_run camera_connect_check -D DEBUG -D CAMERA_CONNECT_CHECK \
+    "${ccapi_sources[@]}" \
+    Camera/PortraitCamera/CCAPI/CCAPIClient.swift \
+    Camera/PortraitCamera/App/CameraLink.swift \
+    Camera/Tools/camera_connect_check.swift
 
 compile_and_run logic_check \
     "${ccapi_sources[@]}" \

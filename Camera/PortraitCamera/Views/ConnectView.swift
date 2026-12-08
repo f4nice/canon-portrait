@@ -30,7 +30,10 @@ struct ConnectView: View {
                             Text(pin.displayFingerprint)
                                 .font(.footnote.monospaced())
                                 .textSelection(.enabled)
-                            Button("指纹一致，信任并连接") { Task { await model.confirmCameraPin(pin) } }
+                            Button("指纹一致，信任并连接") {
+                                let trigger = model.connectionTrigger(.fingerprint)
+                                Task { await model.confirmCameraPin(pin, trigger: trigger) }
+                            }
                                 .buttonStyle(StudioSecondaryButtonStyle())
                         }
                     }
@@ -79,7 +82,10 @@ struct ConnectView: View {
                                     .strokeBorder(StudioTheme.border, lineWidth: 1)
                             }
                             .disabled(model.isConnected || model.phase == .connecting)
-                            .onSubmit { Task { await model.connect() } }
+                            .onSubmit {
+                                let trigger = model.connectionTrigger(.addressSubmit)
+                                Task { await model.connect(trigger: trigger) }
+                            }
 
                         #if DEBUG
                         Toggle("连接时不加载机身账号（调试）", isOn: $skipCameraLogin)
@@ -101,9 +107,12 @@ struct ConnectView: View {
                         }
 
                         Button {
-                            Task {
-                                if model.isConnected || model.phase == .connecting { model.disconnect() }
-                                else { await model.connect() }
+                            let action: CameraConnectAction = model.phase == .connecting ? .cancel
+                                : (model.isConnected ? .disconnect : .connect)
+                            let trigger = model.connectionTrigger(.button, action: action)
+                            switch action {
+                            case .connect: Task { await model.connect(trigger: trigger) }
+                            case .cancel, .disconnect: model.disconnect(trigger: trigger)
                             }
                         } label: {
                             HStack(spacing: 10) {
@@ -117,7 +126,7 @@ struct ConnectView: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(StudioPrimaryButtonStyle())
+                        .buttonStyle(cameraConnectButtonStyle)
                         .accessibilityIdentifier("camera.connect")
                         .controlSize(.large)
                         .disabled(model.isCapturing)
@@ -192,12 +201,28 @@ struct ConnectView: View {
         .sheet(isPresented: $showingCameraLogin) {
             if let origin = model.cameraLoginOrigin {
                 CameraLoginSheet(origin: origin) { username, password in
-                    try model.saveCameraLogin(username: username, password: password, origin: origin)
+                    let trigger = model.connectionTrigger(.loginForm)
+                    guard model.canConnect(trigger) else { return false }
+                    do {
+                        try model.saveCameraLogin(username: username, password: password, origin: origin)
+                    } catch {
+                        model.recordRejectedConnection(trigger, reason: "login-save-failed")
+                        throw error
+                    }
                     showingCameraLogin = false
-                    Task { await model.connect() }
+                    Task { await model.connect(trigger: trigger) }
+                    return true
                 }
             }
         }
+    }
+
+    private var cameraConnectButtonStyle: StudioPrimaryButtonStyle {
+        #if DEBUG
+        StudioPrimaryButtonStyle(tracksCameraPress: true)
+        #else
+        StudioPrimaryButtonStyle()
+        #endif
     }
 
     private var connectionHero: some View {
@@ -256,7 +281,7 @@ private struct CameraLoginSheet: View {
     @State private var saveError: String?
 
     let origin: URL
-    let save: (String, String) throws -> Void
+    let save: (String, String) throws -> Bool
 
     var body: some View {
         NavigationStack {
@@ -279,8 +304,7 @@ private struct CameraLoginSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存并连接") {
                         do {
-                            try save(username, password)
-                            password = ""
+                            if try save(username, password) { password = "" }
                         } catch {
                             saveError = (error as? CameraLoginFailure)?.localizedDescription
                                 ?? "无法保存机身登录。请核对连接地址和账号输入。"

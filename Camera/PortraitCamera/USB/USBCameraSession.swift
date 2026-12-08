@@ -2,8 +2,9 @@ import Foundation
 import ImageCaptureCore
 import CoreGraphics
 
-enum USBLinkError: LocalizedError {
+enum USBLinkError: String, LocalizedError {
     case notFound, permission, ambiguous, disconnected, catalog, image, unsupported
+    var diagnosticCode: String { rawValue }
     var errorDescription: String? {
         switch self {
         case .notFound: return "未发现佳能 USB 相机。请用数据线直连，开机并选择「照片导入/遥控」。"
@@ -47,17 +48,31 @@ final class USBCameraSession: NSObject, CameraPhotoSource, @preconcurrency ICDev
             device.transportType == ICDeviceTransport.transportTypeUSB.rawValue
     }
 
-    func open(discoveryTime: Duration) async throws {
+    func open(discoveryTime: Duration, onAuthorization: (String) -> Void = { _ in }) async throws {
         #if targetEnvironment(simulator)
+        onAuthorization("simulator")
         throw USBLinkError.notFound
         #else
-        browser.delegate = self
-        let permission = await browser.requestContentsAuthorization()
-        guard !closed else { throw CancellationError() }
-        guard permission == .authorized else { throw USBLinkError.permission }
-        browser.start()
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: discoveryTime)
+        browser.delegate = self
+        let permission: ICAuthorizationStatus?
+        do {
+            permission = try await CameraAuthorizationDeadline.wait(until: deadline) { [browser] in
+                await browser.requestContentsAuthorization()
+            }
+        } catch {
+            onAuthorization("cancelled")
+            throw error
+        }
+        guard let permission else {
+            onAuthorization("timed-out")
+            throw USBLinkError.notFound
+        }
+        onAuthorization(String(describing: permission))
+        try checkActive()
+        guard permission == .authorized else { throw USBLinkError.permission }
+        browser.start()
         while clock.now < deadline {
             try checkActive()
             if !(browser.devices ?? []).filter(Self.isCanonUSB).isEmpty { break }
