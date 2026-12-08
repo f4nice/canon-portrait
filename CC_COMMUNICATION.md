@@ -736,3 +736,20 @@ ServerTrust 两次均 `previousFailures=0`、`useCredential`。HTTP Digest 均�
 Mac 离线核验手机待导入文件，四个字段类型、非空、大小、HTTPS 地址、端口及原根 DER 摘要均匹配。Mac 使用的临时副本已清理。固定源码 `CCAPIClient.swift:601,611` 先加载账号再创建网络回执；`CameraDigestLogin.swift:55` 将钥匙串写入失败映射成与机身 401 相同的错误。现象符合本地导入提前退出。已有设备日志没有可归属的 `securityd`、`SecItem` 或钥匙串 OSStatus。严格签名校验通过，App 和描述文件的默认钥匙串访问组匹配。没有证据确定具体失败点或判断机身密码错误。
 
 19:13:17 经 USB 元数据确认，本轮待导入文件仍在 App 私有缓存，修改时间与 19:02:04 的投递一致。现有 USB 工具未提供经验证的单文件删除能力，未为此同步或覆盖缓存目录。未再次连接。阶段 A 已通过，阶段 B 未验收。下一轮诊断应在创建网络 session 前区分读取、解码、钥匙串更新和新增的失败，记录安全的 OSStatus，并将本地导入错误与机身 HTTP 401 分开。
+
+### 2026-12-08 · Codex · 构建 21 本地导入诊断与验证
+
+固定源提交 `4ac950aac4545cd9fb4a26710be61135e7d047e7`。将本机账号文件、解码和钥匙串错误与机身 HTTP 拒绝分开，Debug 增加无相机网络的检查入口，并把步骤及状态码写入独立回执。保留同一 HTTPS origin 与根证书绑定及原 Digest 应答。导入及手工保存都先写入钥匙串并读回匹配，再清理一次性文件。写入、导入通过同一锁串行，防止并行连接抢占待导入文件。回执仅记录阶段名和数值，不记录账号、摘要、证书或文件内容。
+
+Mac 完整 `Camera/Tools/check.sh` 与 [GitHub Camera checks](https://github.com/f4nice/canon-portrait/actions/runs/48048802432) 均通过。独立 iOS 模拟器用虚构配对、账号经过真实 App 启动入口验证：首次 `keychainUpdate=-25300`（未找到旧条目），`keychainAdd=0`、`keychainVerify=0`、`stagingRemove=0`；第二次冷启动 `keychainRead=0`、`keychainDecode=0`，两次均返回 `ready`。模拟器只验证本地路径。
+
+北京时间 19:22:46 用原 Personal Team 安装构建 0.4.1 (21)，iPhone USB 回读确认版本、原配对和待导入文件均在。iOS 拒绝从 Mac 启动，因此机主从手机打开「人像」并点不连接相机的本地检查。19:27:49.060048 的真机回执：
+
+```text
+build=21 mode=local result=ready failedStep=null
+pairing=0 stagingLocation=0 stagingMetadata=0 stagingRead=0 stagingDecode=0
+keychainUpdate=0 keychainVerify=0 stagingRemove=0
+UI: 机身账号已从本机钥匙串核验
+```
+
+手机 USB 回读确认临时登录文件已删除。实机走更新已有条目，无相机请求。这次未复现构建 20 的旧故障，不能回推当时的 OSStatus。
