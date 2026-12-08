@@ -652,3 +652,30 @@ curl 发出的应答: uri=/ccapi/ver100/deviceinformation algorithm=MD5 qop=auth
 - Mac 控制中心选择器未能唯一定位已核验的 EOS 热点（退出 5，匹配数不等于 1），之后约 42 秒内未确认到机身的直连路由。本轮未能核对当前线上叶与 17:39 基线的一致性。
 - 系统 curl 调用 0 次，机身 HTTP 请求 0 次。脚本中的 95 来自外层网络检查，未产生 curl 错误行或 HTTP 状态。当前结果无法判断 Digest 或账号是否有效。
 - 北京时间 18:24:01.473941 确认 Mac 在家庭 Wi-Fi、SSH 可用。一次性凭据交接已清理。设备信息接口未测，构建 20 和 iPhone 的阶段 A、B 均未启动。
+
+### 2026-12-08 · Codex · 第二步 Mac 设备信息对照通过
+
+北京时间 18:28:17.098074，距前次已知带账号对照结束 35 分 1.303 秒。iPhone 为构建 19（`c3010b2`），已确认「人像」退出，未从手机发起认证；手机 SSID 未实读。Mac 直连已核对的同一 EOS 热点。线上叶证书与 17:39 原件逐字节一致，原根签名、目标 IP SAN 和有效期检查通过。使用 `71f7516` 的原版脚本，经原 Bash 提示符录入同一组授权账号，未回显。系统 curl 只调用一次，执行 HTTPS CA 和 SPKI 校验，退出码 0，无 curl 错误行。
+
+```text
+curl 退出码: 0
+状态码序列: 401 200 
+挑战 1: 方式=Digest 算法=MD5 qop=auth realm长度=16 nonce长度=40 stale= opaque=有
+挑战头数量: 1，其中不同的 realm: 1 个，不同的 nonce: 1 个
+curl 发出的应答: uri=/ccapi/ver100/deviceinformation algorithm=MD5 qop=auth nc=00000001
+最终响应的头名称: connection content-length content-type date x-content-type-options
+最终响应 Content-Type: application/json
+最终响应 Retry-After: 
+最终响应正文字节数: 190
+最终响应正文里的版本名: 
+请求路径: /ccapi/ver100/deviceinformation
+正文结构: 顶层对象，6 个键
+  键 manufacturer: 字符串(长度9)
+  键 productname: 字符串(长度14) 值=Canon EOS R5m2
+  键 guid: 字符串(长度32)
+  键 serialnumber: 字符串(长度12)
+  键 macaddress: 字符串(长度17)
+  键 firmwareversion: 字符串(长度5)
+```
+
+18:28:18.869303 确认 Mac 回到家庭 Wi-Fi，一次性交接已清理。Mac 只读取设备信息，本次未验证 iPhone 或光圈。满足构建 20 的前置条件。
