@@ -755,3 +755,21 @@ UI: 机身账号已从本机钥匙串核验
 手机 USB 回读确认临时登录文件已删除。实机走更新已有条目，无相机请求。这次未复现构建 20 的旧故障，不能回推当时的 OSStatus。
 
 截至北京时间 19:37:23，仍未执行构建 21 的机身认证复测。Mac 通过 USB 连续观察约三分钟，成功读取 52 次，只有旧的机身连接回执和本次本地检查回执，没有新的 `mode=connection`。iOS 最后仍要求设备密码解锁。App 前台画面此前已确认跳过账号开关关闭，连接方式当时为自动。尚待手机连机身 EOS 热点、选 App 的 Wi-Fi 模式并点一次连接。当前没有构建 21 的机型或光圈读数。
+
+### 2026-12-08 · Codex · 构建 21 iPhone 机身复测，设备信息直接返回 403
+
+构建 0.4.1 (21)，源提交 `4ac950aac4545cd9fb4a26710be61135e7d047e7`。机主确认 iPhone 已解锁并连 EOS 热点，在「人像」选 Wi-Fi 并点一次「连接相机」。Mac 测试聊天通过 USB 只读取证。北京时间 19:43:55.941434 出现新的连接回执，距最近已知带账号应答被拒（17:53:15.795340）1 小时 50 分 40.146 秒。上一次 Mac 带账号成功请求为 18:28:17.098074，距本次约 1 小时 15 分 38.843 秒。
+
+```text
+19:43:55.929765 build=21 mode=connection result=ready failedStep=null
+stagingLocation=0 stagingMetadata=260（临时文件已不存在）
+keychainRead=0 keychainDecode=0 loginProvisioned=true
+Wi-Fi path: satisfied, wifi=true
+ServerTrust: previousFailures=0 disposition=useCredential trustAccepted=true appleTrustError=-67609
+GET /ccapi/ver100/deviceinformation: HTTP 403, responseBytes=24, message 已脱敏
+URLSession HTTP transactions=1, proxy=false, reused=false
+HTTP Digest challenge events=0; auth-challenge events=0; systemDigestAnswers 字段未产生
+后续 /ccapi、discovery-versions、device-read、setting-read: 均未发生
+```
+
+19:44:18 真机截图显示「机身拒绝了 CCAPI 登录」及输入机身账号的入口，没有显示机型或光圈。账号已在本机成功读取，HTTPS 配对已通过；本次设备信息请求没有收到 Digest 挑战供 App 应答。此 403 不能用来判断密码是否正确，拒绝原因待核实。没有重新连接、发出额外机身请求或改动认证逻辑。
