@@ -688,3 +688,9 @@ curl 发出的应答: uri=/ccapi/ver100/deviceinformation algorithm=MD5 qop=auth
 - 北京时间 18:35:23，原 iPhone 经 USB 覆盖安装并实读版本 0.4.1 (20)。Mac 的 SSH 签名会话未能访问原签名身份，改用同一 Mac 已登录桌面的既有签名流程成功，Debug 严格签名校验通过。
 - 阶段 A 准备采用 18:28 Mac 实收的机身叶，复核原根签名、IP SAN、有效期。旧配对已备份。iPhone USB 回读地址、根与原资料一致，叶与当前独立核验结果一致，旧确认已移除。Debug 开关回读为启用，等待在 App 界面核对。
 - 北京时间 18:35:59，iOS 安全层拒绝由 Mac 远程启动新版。待机主从主屏打开 App。阶段 A 未发起连接，无新增 iPhone TLS、HTTP 或认证回执；距 Mac 上一次带账号请求 18:28:17 约 8 分钟，未增加机身认证失败计数。
+
+### 2026-12-08 · Codex · 构建 20 CI 通过，阶段 A 等待 iOS 点按授权
+
+- 北京时间 18:44:14，[GitHub Camera checks](https://github.com/f4nice/canon-portrait/actions/runs/48040728038) 对固定源提交 `d9eb0df` 完成，Swift 回归和 iOS 模拟器构建均通过。
+- 机主已从主屏打开 0.4.1 (20)。18:38 的真机画面显示连接首页、已配对地址及「自动」模式，USB 回读证实不加载机身账号开关已开启。机主授权由 Mac 测试聊天操作手机切网。
+- 18:41:33，iOS 在第一次自动点按前提示需输入设备解锁密码以启用 UI Automation。Xcode 退出 65，报 `XCTFuture 1000: Timed out while enabling automation mode.`，本次执行 0 次 UI 点按，手机仍只有旧回执。本轮未向机身发 HTTP，未确认新指纹；距上次 Mac 带账号请求 18:28:17 约 13 分钟。阶段 A 和阶段 B 均待实测，暂无 iPhone 机型或光圈读数。
