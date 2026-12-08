@@ -760,6 +760,7 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
         trace?.event("challenge-enter", fields, summary: isTrust ? ["serverTrustChallenge": true] : ["httpAuthChallenge": space.authenticationMethod])
         #endif
         var trustError: Int?
+        var leafReissued = false
         var credential: URLCredential?
         let disposition: URLSession.AuthChallengeDisposition
         let label: String
@@ -768,7 +769,8 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
                 guard space.protocol?.lowercased() == "https", let trust = space.serverTrust else {
                     throw CameraPairingFailure.unverified
                 }
-                try cameraTrust.verify(trust, host: space.host, port: space.port, sslError: { trustError = $0 })
+                try cameraTrust.verify(trust, host: space.host, port: space.port, sslError: { trustError = $0 },
+                                       leafReissued: { leafReissued = true })
                 credential = URLCredential(trust: trust)
                 disposition = .useCredential
                 label = "useCredential"
@@ -812,6 +814,7 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
         if isTrust, cameraTrust != nil {
             summary["trustAccepted"] = disposition == .useCredential
             if let trustError { summary["appleTrustError"] = trustError }
+            if leafReissued { summary["leafReissued"] = true }
         }
         trace?.event("challenge-complete", decision.merging(summary) { _, new in new }, summary: summary)
         if let path, space.authenticationMethod == NSURLAuthenticationMethodHTTPDigest {

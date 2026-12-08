@@ -45,10 +45,20 @@ struct CameraTrustCheck {
         precondition((try? verify(leaf, anchor: root, verifyDate: Date().addingTimeInterval(7 * 86400))) == nil)
         let canonLike = try certificate("no-eku")
         let canonPin = CameraPeerPin.sha256(canonLike)
-        do {
-            try verify(canonLike, anchor: root, verifiedLeaf: canonPin)
-            preconditionFailure("A changed confirmed leaf must be rejected")
-        } catch CameraPairingFailure.changed { }
+        // A leaf the camera reissued under its paired CA replaces the confirmed one, enrolled or not.
+        try verify(canonLike, anchor: root, verifiedLeaf: canonPin)
+        try verify(canonLike, anchor: root, verifiedLeaf: canonPin)
+        try verify(leaf, anchor: root, verifiedLeaf: canonPin)
+        try verify(canonLike, anchor: root, verifiedLeaf: CameraPeerPin.sha256(leaf))
+        // Reissue never widens trust: another CA, address or validity period still fails.
+        let wrongNameNoEKU = try certificate("wrong-name-no-eku")
+        precondition((try? verify(canonLike, anchor: unrelated, verifiedLeaf: CameraPeerPin.sha256(leaf))) == nil)
+        precondition((try? verify(wrongNameNoEKU, anchor: root, verifiedLeaf: canonPin)) == nil)
+        precondition((try? verify(wrongName, anchor: root, verifiedLeaf: canonPin)) == nil)
+        precondition((try? verify(canonLike, anchor: root, verifyDate: Date().addingTimeInterval(7 * 86400),
+                                  verifiedLeaf: CameraPeerPin.sha256(leaf))) == nil)
+        precondition(CameraPeerPin.leaf(canonLike, names: host) && !CameraPeerPin.leaf(canonLike, names: "192.0.2.45"))
+        precondition(!CameraPeerPin.leaf(root, names: host))
         defaults.removePersistentDomain(forName: suite)
         do {
             try verify(wrongName, anchor: root)
