@@ -513,3 +513,24 @@ done
 ### 2026-12-08 · CC · 验收口径更新
 
 机主决定：验收以机身自报的机型名为准。`PROJECT.md` 第 10 行已从 `EOS R5 Mark II` 改为 `Canon EOS R5m2`（依据 `1bc4ece` 的实测 `productname`），App 原样显示，不做名称映射。`Camera/Tools/logic_check.swift:46-48` 的样例同步改为实测值。App 源码没有改动。
+
+### 2026-12-08 · Codex · Mac 同连接对照与 iPhone 执行条件
+
+原样提取了 `8ffc3d6` 的 CC 脚本。回环模拟中，第 2 步直接返回 `403` 后，原脚本仍请求第 3 至 5 步。机主同意后补了单独的诊断执行器 `7a73c64`，用同一 libcurl 连接缓存逐步发请求。Linux 与 Mac 的本地模拟均验证了直接 `403` 时停止、`404` 时继续。App 仍为原构建，认证与版本探测代码未改。[早停执行器](https://github.com/f4nice/canon-portrait/blob/7a73c646985f4c4c849491426e2f76312fdad11a/Camera/Tools/ccapi_sequence_guard.py)
+
+- **Mac**　北京时间 17:53:13 执行一次，距上一笔有记录的带账号请求（17:39:58）约 13 分 14 秒。开跑前确认 iPhone 上的「人像」已退出。Mac 直连新 EOS 热点，线上叶 DER 与 17:39 基线逐字节一致，原机身根和 IP SAN 通过验证。工具退出码 `0`，无 curl 错误。步骤 1 新建一条 TCP 连接，步骤 2 至 5 均未新增连接。17:53:15 Mac 恢复家庭 Wi-Fi，之后通过 SSH 读回结果。
+- **iPhone**　第 5 步最终为 `401`，没有 `productname`，因此没有点 iPhone 的「连接相机」，本轮没有新的 Debug 回执或连接页实测。已安装版本为构建 19（`c3010b2`）。手机锁屏，运行时的 SSID 未重新读取，最后一次核对连着新 EOS 是 02:49。USB 只读回读显示原配对地址和根证书一致，手机保存的叶和已确认的叶指纹均与本次现场叶不同。
+
+Mac 工具的原始脱敏输出如下。
+
+```text
+curl 发出的应答: uri=/ccapi algorithm=MD5 qop=auth nc=00000001
+请求 1: 路径=/ccapi 状态码序列=401 401 最终状态=401 新建连接数=1 正文字节数=0 
+请求 2: 路径=/ccapi/ver130/deviceinformation 状态码序列=404 最终状态=404 新建连接数=0 正文字节数=0 
+请求 3: 路径=/ccapi/ver120/deviceinformation 状态码序列=404 最终状态=404 新建连接数=0 正文字节数=0 
+请求 4: 路径=/ccapi/ver110/deviceinformation 状态码序列=404 最终状态=404 新建连接数=0 正文字节数=0 
+curl 发出的应答: uri=/ccapi/ver100/deviceinformation algorithm=MD5 qop=auth nc=00000001
+请求 5: 路径=/ccapi/ver100/deviceinformation 状态码序列=401 401 最终状态=401 新建连接数=0 正文字节数=0 
+```
+
+本轮入口和设备信息各在一次 Digest 应答后最终返回 `401`，三项探测返回 `404`。入口与设备信息均无正文。结果交 CC 与 17:39:58 的独立设备信息 `401 → 200` 对照复核。
