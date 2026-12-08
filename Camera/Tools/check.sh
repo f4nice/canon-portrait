@@ -106,9 +106,11 @@ CERT
             openssl x509 -in "$ca.pem" -outform DER -out "$ca.der"
         done
         openssl req -new -newkey rsa:2048 -nodes -subj "/CN=Camera fixture" -keyout leaf.key -out leaf.csr >/dev/null 2>&1
-        for leaf in leaf wrong-name no-eku wrong-name-no-eku; do
+        for leaf in leaf wrong-name no-eku wrong-name-no-eku decoy-no-eku; do
             ip=192.0.2.44
             if [[ "$leaf" == wrong-name* ]]; then ip=192.0.2.45; fi
+            # The paired address appears only as text inside other entry types.
+            if [[ "$leaf" == decoy* ]]; then ip='192.0.2.45,DNS:192.0.2.44,URI:https://192.0.2.44/'; fi
             printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:%s\n' "$ip" > leaf.ext
             if [[ "$leaf" == *no-eku ]]; then
                 printf 'basicConstraints=critical,CA:FALSE\nsubjectAltName=IP:%s\n' "$ip" > leaf.ext

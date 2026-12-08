@@ -59,6 +59,10 @@ struct CameraTrustCheck {
                                   verifiedLeaf: CameraPeerPin.sha256(leaf))) == nil)
         precondition(CameraPeerPin.leaf(canonLike, names: host) && !CameraPeerPin.leaf(canonLike, names: "192.0.2.45"))
         precondition(!CameraPeerPin.leaf(root, names: host))
+        // Only a parsed iPAddress entry counts: the same bytes inside a DNS name or URI entry do not.
+        let decoy = try certificate("decoy-no-eku")
+        precondition(!CameraPeerPin.leaf(decoy, names: host) && CameraPeerPin.leaf(decoy, names: "192.0.2.45"))
+        precondition((try? verify(decoy, anchor: root, verifiedLeaf: canonPin)) == nil)
         defaults.removePersistentDomain(forName: suite)
         do {
             try verify(wrongName, anchor: root)

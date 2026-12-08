@@ -36,35 +36,54 @@ struct CameraPeerPin: Equatable {
         defaults.set(fingerprint, forKey: key)
     }
 
-    /// Whether the leaf's subjectAltName extension lists `host` as an IP address or DNS name.
+    /// Whether the leaf's subjectAltName extension has an iPAddress or dNSName entry equal to `host`.
+    /// Walks the GeneralNames sequence entry by entry; bytes inside other entries never match.
     static func leaf(_ der: Data, names host: String) -> Bool {
         let bytes = [UInt8](der)
+        // Reads one DER element at `index` and returns its tag and the range of its value.
+        func element(_ index: Int, limit: Int) -> (tag: UInt8, value: Range<Int>)? {
+            guard index + 2 <= limit else { return nil }
+            var length = Int(bytes[index + 1])
+            var start = index + 2
+            if length & 0x80 != 0 {
+                let count = length & 0x7F
+                guard (1...2).contains(count), start + count <= limit else { return nil }
+                length = bytes[start..<start + count].reduce(0) { $0 << 8 | Int($1) }
+                start += count
+            }
+            guard start + length <= limit else { return nil }
+            return (bytes[index], start..<start + length)
+        }
         guard let oid = bytes.firstRange(of: [0x06, 0x03, 0x55, 0x1D, 0x11]) else { return false }
         var index = oid.upperBound
-        if index + 2 < bytes.count, bytes[index] == 0x01, bytes[index + 1] == 0x01 { index += 3 } // critical flag
-        guard index + 1 < bytes.count, bytes[index] == 0x04 else { return false }
-        var length = Int(bytes[index + 1])
-        index += 2
-        if length & 0x80 != 0 {
-            let count = length & 0x7F
-            guard (1...2).contains(count), index + count <= bytes.count else { return false }
-            length = bytes[index..<index + count].reduce(0) { $0 << 8 | Int($1) }
-            index += count
-        }
-        guard length > 0, index + length <= bytes.count else { return false }
+        if let flag = element(index, limit: bytes.count), flag.tag == 0x01 { index = flag.value.upperBound } // critical
+        guard let wrapper = element(index, limit: bytes.count), wrapper.tag == 0x04,
+              let names = element(wrapper.value.lowerBound, limit: wrapper.value.upperBound), names.tag == 0x30,
+              names.value.upperBound == wrapper.value.upperBound else { return false }
         var v4 = in_addr()
         var v6 = in6_addr()
+        let tag: UInt8
         let wanted: [UInt8]
         if inet_pton(AF_INET, host, &v4) == 1 {
-            wanted = [0x87, 4] + withUnsafeBytes(of: v4) { Array($0) }
+            (tag, wanted) = (0x87, withUnsafeBytes(of: v4) { Array($0) })
         } else if inet_pton(AF_INET6, host, &v6) == 1 {
-            wanted = [0x87, 16] + withUnsafeBytes(of: v6) { Array($0) }
+            (tag, wanted) = (0x87, withUnsafeBytes(of: v6) { Array($0) })
         } else {
-            let name = Array(host.lowercased().utf8)
-            guard (1..<128).contains(name.count) else { return false }
-            wanted = [0x82, UInt8(name.count)] + name
+            (tag, wanted) = (0x82, Array(host.lowercased().utf8))
         }
-        return Array(bytes[index..<index + length]).firstRange(of: wanted) != nil
+        guard !wanted.isEmpty else { return false }
+        index = names.value.lowerBound
+        while index < names.value.upperBound {
+            guard let entry = element(index, limit: names.value.upperBound) else { return false }
+            if entry.tag == tag {
+                let value = Array(bytes[entry.value])
+                if tag == 0x87 ? value == wanted : String(decoding: value, as: UTF8.self).lowercased().utf8.elementsEqual(wanted) {
+                    return true
+                }
+            }
+            index = entry.value.upperBound
+        }
+        return false
     }
 
     @MainActor func confirm(in defaults: UserDefaults) throws {
