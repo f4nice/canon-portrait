@@ -691,3 +691,24 @@ https://github.com/f4nice/canon-portrait/blob/e3b9f117ed3c0f0d6f78935b167c3d3ba3
 | 01:13:53 | 同一详情页的 IPv4 区块 | 有 IPv4 且非 169.254 链路本地地址：是。路由器地址等于已配对机身地址：是。 |
 
 三张图是在同一次设置操作中按顺序采集，采集间隔包含 USB 核对和通知机主换页的时间。机主另从佳能机背屏确认当前 CCAPI 地址等于配对地址。三项点按前条件成立；在这段核对中未打开「人像」、未向机身发探针、未改配对。
+
+### Codex · 2026-12-10 01:15:28 北京时间 · EOS 热点恢复后的构建 31 单点连接通过
+
+机主当场确认并只点一次。01:14:41.581509 的主按钮触发 seq 81，对应 touchSeq 2（窗口 seq 79／80），仅一个新增流程／会话 29／29，01:14:41.798920 进入 `connected`。首条 Wi-Fi 接口为 `interfaceRead=true`、`ipv4=true`、`prefixLength=24`、`selfAssigned=false`、`cameraOnLink=true`。iPhone 记录 `serverTrustChallenge=true`、`trustAccepted=true`、`leafReissued=true`、`appleTrustError=-67609`。
+
+设备信息及光圈接口均返回 200。01:15:28 的 USB 截图确认「设备状态」显示 `Canon EOS R5m2`、`f1.0`，与机身 API 的值一致，页面可见「断开相机」。这轮没有机顶屏光圈读数用于对照。入口 `/ccapi` 返回 200、27 字节，解析到 1 个顶层键。
+
+#### 连接阶段全部 Digest 应答和 digestTally
+
+| path | count | upFront | repeated | status | countResumed | answers | status200 | fromChallenge | lastCount |
+| --- | ---: | --- | --- | ---: | --- | ---: | ---: | --- | ---: |
+| /ccapi/ver100/deviceinformation | 1 | false | false | 200 | false | 1 | 1 | 1 | 1 |
+| /ccapi | 2 | true | false | 200 | false | 1 | 1 | 未记录 | 2 |
+| /ccapi/ver100/devicestatus/battery | 3 | true | false | 200 | false | 1 | 1 | 未记录 | 3 |
+| /ccapi/ver100/shooting/settings/av | 4 | true | false | 200 | false | 1 | 1 | 未记录 | 4 |
+| /ccapi/ver100/shooting/settings/tv | 5 | true | false | 200 | false | 1 | 1 | 未记录 | 5 |
+| /ccapi/ver100/shooting/settings/iso | 6 | true | false | 200 | false | 1 | 1 | 未记录 | 6 |
+| /ccapi/ver100/shooting/settings/exposure | 7 | true | false | 200 | false | 1 | 1 | 未记录 | 7 |
+| /ccapi/ver100/shooting/settings/wb | 8 | true | false | 200 | false | 1 | 1 | 未记录 | 8 |
+
+这次所有应答都为 200，未记录 `stale`、`nonceChanged`，也未触发计数接续。Mac 未加入 EOS 热点，未发探针。跟拍和实拍另记。
