@@ -434,3 +434,36 @@ Mac 本阶段只经 USB 封存，没有追加机身请求、代点、重试或�
 Mac 活动 Wi-Fi 的接口、子网掩码和 DHCP 租约与已核实的家网回切记录吻合。只在本机执行数值模式的 `arp -an` 读取缓存，没有足够证据把其中某条独立认定为这台测试 iPhone，故不推测。两次成功流程本身采用不同的末段，现有结果无法判定流程 23 当时连接了家庭 Wi-Fi 还是机身热点。
 
 本阶段未向相机或手机发送请求，未改手机网络设置、未重试、未改配对。下一次实测等机主在场确认，并关闭 iPhone 家网的「自动加入」、报镜头型号、确认 Av 的非最大光圈及 EOS 热点蓝勾。
+
+### Codex · 2026-12-10 · 构建 28 Av／F2.8 非最大光圈单次验收
+
+真机为 0.4.1 (28)，固定源码 `2d8604ee12a7c04a7671b3386d34e89ada83bd61`。机主现场确认本次使用同一支先前可显示 F1.4 的镜头，未提供型号。本轮 Av，点按前机顶小屏读数 F2.8。机主确认家庭 Wi-Fi「自动加入」已关闭、iPhone 蓝勾在 EOS 热点旁。Mac USB 核对连接页并保存点按前基线，保持自己的家庭网络，全程无 Mac 探针。
+
+- **点按及会话。** 00:05:06.278228（北京时间），触发 seq 147、`lastTouchSeq=9`，对应窗口内 began／ended seq 145／146。机主确认只点一次、离手 30 秒，期间没有第二次触发或额外窗口触摸。流程／会话 24/24 各一个，00:05:06.460846 的终态为 `connected`。
+- **首条 Wi‑Fi 接口回执。** `interfaceRead=true`、`ipv4=true`、`prefixLength=24`、`selfAssigned=false`、`cameraOnLink=true`，地址末段字段存在，数值留在私有原件。TLS 记录 `trustAccepted=true`、`leafReissued=true`、`appleTrustError=-67609`。
+
+| Digest count | path | upFront | status |
+| ---: | --- | --- | ---: |
+| 1 | `/ccapi/ver100/deviceinformation` | false | 200 |
+| 2 | `/ccapi` | true | 200 |
+| 3 | `/ccapi/ver100/devicestatus/battery` | true | 200 |
+| 4 | `/ccapi/ver100/shooting/settings/av` | true | 200 |
+| 5 | `/ccapi/ver100/shooting/settings/tv` | true | 200 |
+| 6 | `/ccapi/ver100/shooting/settings/iso` | true | 200 |
+| 7 | `/ccapi/ver100/shooting/settings/exposure` | true | 200 |
+| 8 | `/ccapi/ver100/shooting/settings/wb` | true | 200 |
+
+第一条应答记录 `stale=false`。后续无预先应答被拒事件，无适用的 `challengeParsed` 或 `nonceChanged`。
+
+#### 四项验收
+
+1. **通过。** 单次点按对应一个流程和会话，最终为 `connected`。
+2. **通过。** `device-read` 的 `/ccapi/ver100/deviceinformation` 返回 200，机身自报型号 `Canon EOS R5m2`。
+3. **通过。** `setting-read` 的 `/ccapi/ver100/shooting/settings/av` 返回 200，`value=f2.8`，`responseBytes=29`，`abilityCount=0`、`abilityFirst=""`、`abilityLast=""`、`valueInAbility=false`。回执里的可选光圈列表为空，当前值已读出。
+4. **通过。** 00:09:17 USB 截图确认 App「设备状态」显示型号 `Canon EOS R5m2`、光圈原文 `f2.8`。机主确认机顶小屏连接前和连接后均显示 **F2.8**，三个来源读数一致。
+
+此次 Av／F2.8 对照通过，先前构建 27 报出 `f1.0` 的具体原因仍待复核。
+
+#### 断开收尾
+
+机主确认手动点了一次「断开相机」。00:09:48.119688，按钮触发 seq 275（窗口 seq 273／274、touchSeq 12），00:09:48.123104 记录断开 seq 276。00:10:20 USB 截图显示按钮已恢复为「连接相机」。流程／会话仍为 24/24，连接诊断及账号回执逐字节一致，无新增 HTTP 或重新连接。Mac 只经 USB 封存，未代点、未重试、未发探针、未改配对。
