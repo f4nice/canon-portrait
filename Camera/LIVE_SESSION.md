@@ -712,3 +712,89 @@ https://github.com/f4nice/canon-portrait/blob/e3b9f117ed3c0f0d6f78935b167c3d3ba3
 | /ccapi/ver100/shooting/settings/wb | 8 | true | false | 200 | false | 1 | 1 | 未记录 | 8 |
 
 这次所有应答都为 200，未记录 `stale`、`nonceChanged`，也未触发计数接续。Mac 未加入 EOS 热点，未发探针。跟拍和实拍另记。
+
+### Codex · 2026-12-10 01:20:16 北京时间 · 构建 31 停在跟拍，事件轮询返回 404
+
+固定源码 `fefe2b8d6699e86c01878537b2ac32b677e5d31e`，iPhone 0.4.1 (31)，同一流程／会话 29／29。连接已通过；机主进入「拍摄模式」，尚未按快门。
+
+- 01:16:23.975166，`/ccapi/ver100/shooting/liveview` 的启动请求应答 200。01:16:23.981912 取景帧 `/ccapi/ver100/shooting/liveview/flip` 首次应答 503、正文 35 字节，01:16:25.090531 的取景帧应答恢复为 200。
+- 01:16:23.985414，首个 `/ccapi/ver100/event/polling` 的 Digest 应答为 **404**，对应响应正文 0 字节。后续多次轮询同一路径仍为 404。此阶段失败在跟拍事件接收，连接和设置读取已通过。
+- 01:20:16 USB 截图中，「从相册导入」下方的「跟拍与下一张设置」卡片原文为「接收中断，已停止旧照片调参。正在重连并重建基线。这台相机没有提供这个 CCAPI 接口。」机主反馈提示文字不醒目；原图显示标题和失败正文均为白字，下面的浅灰字「机身跟拍开启 · 自动调参开启」只说明开关状态。
+- 未确认接收就绪，切页到就绪耗时无结果。接口返回过取景帧，取证画面只露出状态卡，未直接观察到手机上的实时取景画面。机主确认未按机身快门，按快门到照片、首个风格预览的耗时均未测。
+
+#### 全部已留存的 digest-answer
+
+回执逐条事件到 96 条时停止记录。以下为保留下来的全部 31 条 Digest 应答；逐条事件记录截至 01:16:29.615467，汇总仍继续记录。所有条目均未写 `stale`、`nonceChanged` 或 `challengeParsed`。
+
+| 北京时间 | path | count | upFront | repeated | status | countResumed |
+| --- | --- | ---: | --- | --- | ---: | --- |
+| 01:14:41.704132 | `/ccapi/ver100/deviceinformation` | 1 | false | false | 200 | false |
+| 01:14:41.730755 | `/ccapi` | 2 | true | false | 200 | false |
+| 01:14:41.740357 | `/ccapi/ver100/devicestatus/battery` | 3 | true | false | 200 | false |
+| 01:14:41.750289 | `/ccapi/ver100/shooting/settings/av` | 4 | true | false | 200 | false |
+| 01:14:41.759824 | `/ccapi/ver100/shooting/settings/tv` | 5 | true | false | 200 | false |
+| 01:14:41.770889 | `/ccapi/ver100/shooting/settings/iso` | 6 | true | false | 200 | false |
+| 01:14:41.790026 | `/ccapi/ver100/shooting/settings/exposure` | 7 | true | false | 200 | false |
+| 01:14:41.799925 | `/ccapi/ver100/shooting/settings/wb` | 8 | true | false | 200 | false |
+| 01:16:23.975166 | `/ccapi/ver100/shooting/liveview` | 9 | true | false | 200 | false |
+| 01:16:23.981912 | `/ccapi/ver100/shooting/liveview/flip` | 11 | true | false | 503 | false |
+| 01:16:23.985414 | `/ccapi/ver100/event/polling` | 10 | true | false | 404 | false |
+| 01:16:25.090531 | `/ccapi/ver100/shooting/liveview/flip` | 12 | true | false | 200 | false |
+| 01:16:25.525955 | `/ccapi/ver100/shooting/liveview/flip` | 13 | true | false | 200 | false |
+| 01:16:25.576998 | `/ccapi/ver100/event/polling` | 14 | true | false | 404 | false |
+| 01:16:25.794003 | `/ccapi/ver100/shooting/liveview/flip` | 15 | true | false | 200 | false |
+| 01:16:26.064143 | `/ccapi/ver100/shooting/liveview/flip` | 16 | true | false | 200 | false |
+| 01:16:26.328024 | `/ccapi/ver100/shooting/liveview/flip` | 17 | true | false | 200 | false |
+| 01:16:26.601378 | `/ccapi/ver100/shooting/liveview/flip` | 18 | true | false | 200 | false |
+| 01:16:26.882229 | `/ccapi/ver100/shooting/liveview/flip` | 19 | true | false | 200 | false |
+| 01:16:27.101313 | `/ccapi/ver100/event/polling` | 20 | true | false | 404 | false |
+| 01:16:27.152660 | `/ccapi/ver100/shooting/liveview/flip` | 21 | true | false | 200 | false |
+| 01:16:27.405512 | `/ccapi/ver100/shooting/liveview/flip` | 22 | true | false | 200 | false |
+| 01:16:27.674288 | `/ccapi/ver100/shooting/liveview/flip` | 23 | true | false | 200 | false |
+| 01:16:27.944189 | `/ccapi/ver100/shooting/liveview/flip` | 24 | true | false | 200 | false |
+| 01:16:28.219220 | `/ccapi/ver100/shooting/liveview/flip` | 25 | true | false | 200 | false |
+| 01:16:28.500830 | `/ccapi/ver100/shooting/liveview/flip` | 26 | true | false | 200 | false |
+| 01:16:28.692437 | `/ccapi/ver100/event/polling` | 27 | true | false | 404 | false |
+| 01:16:28.765099 | `/ccapi/ver100/shooting/liveview/flip` | 28 | true | false | 200 | false |
+| 01:16:29.035174 | `/ccapi/ver100/shooting/liveview/flip` | 29 | true | false | 200 | false |
+| 01:16:29.314412 | `/ccapi/ver100/shooting/liveview/flip` | 30 | true | false | 200 | false |
+| 01:16:29.615467 | `/ccapi/ver100/shooting/liveview/flip` | 31 | true | false | 200 | false |
+
+#### digestTally 快照
+
+01:21:26.982362，北京时间，在拍摄页阶段读到的完整汇总。
+
+| path | answers | 状态码与次数 | fromChallenge | lastCount |
+| --- | ---: | --- | --- | ---: |
+| `/ccapi` | 1 | 200 × 1 | 未记录 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 200 × 1 | 1 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 200 × 1 | 未记录 | 3 |
+| `/ccapi/ver100/event/polling` | 193 | 404 × 193 | 未记录 | 1313 |
+| `/ccapi/ver100/shooting/liveview` | 1 | 200 × 1 | 未记录 | 9 |
+| `/ccapi/ver100/shooting/liveview/flip` | 1111 | 200 × 1110，503 × 1 | 未记录 | 1312 |
+| `/ccapi/ver100/shooting/settings/av` | 1 | 200 × 1 | 未记录 | 4 |
+| `/ccapi/ver100/shooting/settings/exposure` | 1 | 200 × 1 | 未记录 | 7 |
+| `/ccapi/ver100/shooting/settings/iso` | 1 | 200 × 1 | 未记录 | 6 |
+| `/ccapi/ver100/shooting/settings/tv` | 1 | 200 × 1 | 未记录 | 5 |
+| `/ccapi/ver100/shooting/settings/wb` | 1 | 200 × 1 | 未记录 | 8 |
+
+
+#### 退出拍摄页后的最终 digestTally
+
+01:22:50 USB 截图确认机主已回到「连接」页，页面仍显示「断开相机」和设备状态。流程／会话仍是 29／29，点按档案无新增连接触发，未读到 `style-last-shot.json`。最终汇总时刻为 01:21:40.980835，北京时间，晚于拍摄页首份快照约 14 秒。最终全表如下。
+
+| path | answers | 状态码与次数 | fromChallenge | lastCount |
+| --- | ---: | --- | --- | ---: |
+| `/ccapi` | 1 | 200 × 1 | 未记录 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 200 × 1 | 1 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 200 × 1 | 未记录 | 3 |
+| `/ccapi/ver100/event/polling` | 201 | 404 × 201 | 未记录 | 1366 |
+| `/ccapi/ver100/shooting/liveview` | 3 | 405 × 1，200 × 1，400 × 1 | 未记录 | 1374 |
+| `/ccapi/ver100/shooting/liveview/flip` | 1162 | 200 × 1161，503 × 1 | 未记录 | 1372 |
+| `/ccapi/ver100/shooting/settings/av` | 1 | 200 × 1 | 未记录 | 4 |
+| `/ccapi/ver100/shooting/settings/exposure` | 1 | 200 × 1 | 未记录 | 7 |
+| `/ccapi/ver100/shooting/settings/iso` | 1 | 200 × 1 | 未记录 | 6 |
+| `/ccapi/ver100/shooting/settings/tv` | 1 | 200 × 1 | 未记录 | 5 |
+| `/ccapi/ver100/shooting/settings/wb` | 1 | 200 × 1 | 未记录 | 8 |
+
+按失败停在跟拍阶段。机主未重连、未重拍、未按快门；没有可验收的新 JPEG 或风格预览。退出拍摄页是为了停止自动事件轮询。Mac 未上 EOS 热点，未发探针，未改配对。
