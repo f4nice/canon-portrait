@@ -117,6 +117,8 @@ final class AppModel {
     private(set) var autoAdjustEnabled = true
     private(set) var followStatus = "连接相机后，前台自动接收新照片。"
     private(set) var eventReady = false
+    /// The last event read failed and no later one has succeeded.
+    private(set) var followInterrupted = false
     private(set) var pendingPhotoCount = 0
     private(set) var skippedPhotoCount = 0
     private(set) var latestPhotoSource: String?
@@ -746,6 +748,7 @@ final class AppModel {
             return
         }
         eventReady = true
+        followInterrupted = false
         if baseline {
             followStatus = followEnabled
                 ? "接收就绪，等待此后机身拍摄的新 JPEG。连接前、暂停或断线期间的排队照片不回补。"
@@ -768,11 +771,16 @@ final class AppModel {
         studio.reset()
         timedAppShot = nil
         eventReady = false
+        followInterrupted = true
         followState.resetBaseline() // Retain seen identities; discard uncertain pending work.
         workerTask?.cancel()
         appCaptureToken = nil
         syncFollowCounts()
-        followStatus = "接收中断，已停止旧照片调参。正在重连并重建基线。" + message(from: error)
+        if let error = error as? CCAPIError, error == .eventPollingUnavailable {
+            followStatus = error.userMessage
+        } else {
+            followStatus = "接收中断，已停止旧照片调参。正在重连并重建基线。" + message(from: error)
+        }
     }
 
     private func startPhotoWorker() {

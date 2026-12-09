@@ -92,6 +92,7 @@ enum CCAPIError: Error, Equatable {
     case noJPEG
     case cancelled
     case eventPollingBusy
+    case eventPollingUnavailable
     case invalidContentLocator
     case settingAcceptedUnconfirmed
     case settingReadbackMismatch
@@ -145,6 +146,8 @@ enum CCAPIError: Error, Equatable {
             return "没有找到可下载的 JPEG。如果相机只保存 RAW，请改成 JPEG 或 RAW+JPEG。"
         case .cancelled:
             return "操作已取消。"
+        case .eventPollingUnavailable:
+            return "这台相机没有应答新照片事件接口，暂时无法自动接收新照片。"
         case .eventPollingBusy:
             return "相机事件或拍摄操作仍在进行，请等待当前操作结束。"
         case .invalidContentLocator:

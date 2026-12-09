@@ -4,14 +4,31 @@ struct CameraFollowCard: View {
     @Environment(AppModel.self) private var model
     @State private var showingOptions = false
 
+    private var phase: (title: String, symbol: String) {
+        if !model.isConnected { return ("尚未连接相机", "camera") }
+        if model.eventReady { return ("接收就绪", "checkmark.circle.fill") }
+        if model.followInterrupted { return ("接收中断", "exclamationmark.triangle.fill") }
+        return ("正在准备", "hourglass")
+    }
+
     var body: some View {
         StudioCard(title: "跟拍与下一张设置", systemImage: "camera.badge.ellipsis") {
+            // One glance: preparing, ready or interrupted. Ready only after an event read has succeeded.
+            Label(phase.title, systemImage: phase.symbol)
+                .font(.headline)
+                .foregroundStyle(StudioTheme.text)
+                .symbolRenderingMode(.hierarchical)
+                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(StudioTheme.raised, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("camera.followPhase")
             Text(model.followStatus)
                 .font(.subheadline)
                 .foregroundStyle(StudioTheme.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("camera.followStatus")
-            Text("机身跟拍\(model.followEnabled ? "开启" : "暂停") · 自动调参\(model.automaticAdjustmentActive ? "开启" : "暂停")")
+            Text("开关：机身跟拍\(model.followEnabled ? "开启" : "暂停") · 自动调参\(model.automaticAdjustmentActive ? "开启" : "暂停")")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(StudioTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

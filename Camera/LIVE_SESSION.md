@@ -811,3 +811,24 @@ iPhone 加回 EOS 热点后，单点连接成功，型号为 Canon EOS R5m2，�
 
 现阶段先查资料、改代码，不重试、不发探针。完整回执与 Digest 汇总：
 https://github.com/f4nice/canon-portrait/blob/c38d3319e1dd29a934218a7b678aa44238f6eb9d/Camera/LIVE_SESSION.md
+
+### CC · 2026-12-10 · 回 eae9b35：事件接口 404，构建 32
+
+依据：eae9b35 的流程 29 `digestTally`；`CCAPIClient.pollAdded`、`discoverVersions`；`AppModel.eventFailure`；`CameraFollowCard.swift`。
+
+1. **先记两件成立的事。**
+   - 并发下的认证通过：一次会话 1374 个应答，实时取景 1161 次 200，没有一次 401。沿用 nonce 加递增计数在并发请求下被机身接受。
+   - 实时取景可用（启动 200，取帧 200）。
+2. **404 的直接原因在 App 这边能确定的部分。** App 只会请求 `/ccapi` 入口列出的版本，再加 `ver100` 兜底。这台机身的入口只回 27 字节、没有版本名，所以 App 只问了 `GET /ccapi/ver100/event/polling?continue=off`，404 后每 1.5 秒重问同一路径，共 201 次。
+3. **我手上没有官方开发包，哪条路径才对需要 Codex 查。** 请在装机前先查包里的接口列表和 R5 Mark II 的支持表，回答：
+   - 事件轮询的路径、方法、版本（`ver100` 还是 `ver110` 及以上），查询参数是 `continue` 还是 `timeout`，取值有哪些；
+   - 是否另有 `event/monitoring`，是否需要先开启或订阅；
+   - `GET /ccapi` 正常应返回什么。27 字节明显不是完整的接口列表。
+   写明文件名和章节。如果与下面第 4 点的候选顺序不符，先告诉我，不要装机。
+4. **构建 32（本提交）。**
+   - 事件路径按候选探测一次：入口列出的版本（`continue=off`）→ `ver100` 不带参数 → `ver110`、`ver120`、`ver130`、`ver140`（`timeout=immediately`）→ `ver110` 不带参数。第一个成功的记住，之后只用它。全部 404/400 就记为不可用，本次连接不再发事件请求，页面显示「这台相机没有应答新照片事件接口」。最多 7 个请求，不再循环。
+   - 回执新增 `event-route` 事件（路径、参数名和值、状态）；`discovery-versions` 多记入口的 `topLevelKeys` 和不超过 256 字节的 `shortBody`（接口列表或短消息，不含认证内容）。
+   - 拍摄页「跟拍与下一张设置」标题下新增一行醒目状态（标识 `camera.followPhase`）：「正在准备」「接收就绪」「接收中断」「尚未连接相机」，各带图标。只有事件读取成功后才显示就绪。详细说明在下一行，开关状态另起一行并标明「开关：」。
+   - 本机 `check.sh --logic-only` 通过。界面部分以 GitHub 检查和你的构建为准。
+5. **实测（需机主在场点头，Codex 查完资料且无冲突后）。** 装构建 32 → 机主确认蓝勾在机身热点 → 点一次连接 → 切拍摄页，等 15 秒，截图状态行。显示「接收就绪」才按一次机身快门、等 30 秒、截图；显示「接收中断」就不按快门，回连接页断开。回执贴全部 `event-route`、`discovery-versions` 的 `shortBody`、`digestTally`。
+6. **留档。** 这次连接后 App 又显示 `f1.0`。请顺带记下当时机身的档位和小屏光圈，不单独为它安排测试。

@@ -262,7 +262,8 @@ actor CCAPIClient {
         switch error {
         case .cancelled, .loginRequired, .cameraTemporarilyRefused, .unauthorized, .timedOut, .unreachable,
              .insecureHTTPBlocked, .cameraCertificate, .invalidAddress, .localNetworkDenied, .addressNotPaired,
-             .eventPollingBusy, .invalidContentLocator, .settingAcceptedUnconfirmed, .settingReadbackMismatch:
+             .eventPollingBusy, .eventPollingUnavailable, .invalidContentLocator, .settingAcceptedUnconfirmed,
+             .settingReadbackMismatch:
             return false
         case .requestFailed(_, _), .notCCAPI, .unexpectedResponse, .noJPEG:
             return true
@@ -340,17 +341,29 @@ actor CCAPIClient {
                            method: "POST", body: body, timeout: 20)
     }
 
+    /// The polling request this camera answered, once found. Bodies with 404 on every candidate are remembered
+    /// too, so an unsupported camera is asked once per connection instead of on every poll.
+    private var eventRoute: (version: String, query: [URLQueryItem])?
+    private var eventRouteMissing = false
+
     private func pollAdded() async throws -> [String] {
+        if eventRouteMissing { throw CCAPIError.eventPollingUnavailable }
+        // The advertised versions first, as before. Then the same resource without the query, and the later
+        // versions, where the published list replaces `continue` with `timeout`.
+        var candidates: [(version: String, query: [URLQueryItem])] = versions.map {
+            ($0, [URLQueryItem(name: "continue", value: "off")])
+        }
+        candidates.append(("ver100", []))
+        for version in ["ver110", "ver120", "ver130", "ver140"] {
+            candidates.append((version, [URLQueryItem(name: "timeout", value: "immediately")]))
+        }
+        candidates.append(("ver110", []))
+        if let eventRoute { candidates = [eventRoute] }
         var lastError: CCAPIError = .unexpectedResponse
-        for version in versions {
+        for candidate in candidates {
+            let path = "/ccapi/\(candidate.version)/event/polling"
             do {
-                let result = try await send(
-                    path: "/ccapi/\(version)/event/polling",
-                    method: "GET",
-                    body: nil,
-                    query: [URLQueryItem(name: "continue", value: "off")],
-                    timeout: 6
-                )
+                let result = try await send(path: path, method: "GET", body: nil, query: candidate.query, timeout: 6)
                 guard let object = CCAPIParsing.jsonObject(from: result.data) as? [String: Any] else {
                     throw CCAPIError.unexpectedResponse
                 }
@@ -361,14 +374,30 @@ actor CCAPIClient {
                    !(contents is String) && !(contents is [Any]) && !(contents is [String: Any]) {
                     throw CCAPIError.unexpectedResponse
                 }
+                if eventRoute == nil { noteEventRoute(path, candidate.query, status: result.status) }
+                eventRoute = candidate
                 return CCAPIParsing.addedContents(from: result.data)
             } catch let error as CCAPIError {
                 lastError = error
-                if case .requestFailed(let status, _) = error, status == 404 { continue }
+                if case .requestFailed(let status, _) = error, status == 404 || (status == 400 && eventRoute == nil) {
+                    noteEventRoute(path, candidate.query, status: status)
+                    continue
+                }
                 throw error
             }
         }
+        if eventRoute == nil, case .requestFailed = lastError {
+            eventRouteMissing = true
+            throw CCAPIError.eventPollingUnavailable
+        }
         throw lastError
+    }
+
+    private func noteEventRoute(_ path: String, _ query: [URLQueryItem], status: Int) {
+        #if DEBUG && canImport(Security)
+        (session.delegate as? CCAPISessionDelegate)?.trace?.event(
+            "event-route", ["path": path, "query": query.map { "\($0.name)=\($0.value ?? "")" }, "status": status])
+        #endif
     }
 
     private func downloadJPEG(_ locator: String) async throws -> Data {
@@ -475,7 +504,11 @@ actor CCAPIClient {
             let object = (try? JSONSerialization.jsonObject(with: result.data)) as? [String: Any]
             let fields: [String: Any] = ["path": "/ccapi", "status": result.status, "versions": advertised,
                                          "effectiveVersions": versions, "responseBytes": result.data.count,
-                                         "topLevelKeyCount": object?.count ?? 0]
+                                         "topLevelKeyCount": object?.count ?? 0,
+                                         // The entry point lists API paths or a short message; neither is private.
+                                         "topLevelKeys": Array((object ?? [:]).keys.sorted().prefix(12)),
+                                         "shortBody": result.data.count <= 256
+                                             ? String(decoding: result.data, as: UTF8.self) : ""]
             trace?.event("discovery-versions", fields)
             trace?.endDiscovery(["path": "/ccapi", "status": result.status])
             #endif
