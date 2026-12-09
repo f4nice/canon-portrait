@@ -111,7 +111,7 @@ enum CCAPIError: Error, Equatable {
         case .unreachable:
             return "找不到相机。请确认手机已加入相机 Wi-Fi，并且相机已打开 CCAPI。"
         case .timedOut:
-            return "相机没有及时响应。请核对地址是否为机身当前显示的地址，并靠近相机后再试。"
+            return "相机没有及时响应。请先在 iPhone 设置里确认 Wi-Fi 连的是相机热点，再核对地址是否为机身当前显示的地址。"
         case .localNetworkDenied:
             return "系统没有允许「人像」访问本地网络。请到 设置 → 隐私与安全性 → 本地网络 打开后再连接。"
         case .addressNotPaired(let paired):

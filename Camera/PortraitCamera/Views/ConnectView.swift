@@ -136,6 +136,12 @@ struct ConnectView: View {
                         #endif
                         .controlSize(.large)
                         .disabled(model.isCapturing)
+
+                        // The same message as at the top of the page, where the tap happened.
+                        if model.phase == .failed, let detail = model.connectionDetail {
+                            StatusText(text: detail)
+                                .accessibilityIdentifier("camera.connectFailure")
+                        }
                     }
 
                     if let link = model.activeLink {
