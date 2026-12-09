@@ -798,3 +798,16 @@ https://github.com/f4nice/canon-portrait/blob/e3b9f117ed3c0f0d6f78935b167c3d3ba3
 | `/ccapi/ver100/shooting/settings/wb` | 1 | 200 × 1 | 未记录 | 8 |
 
 按失败停在跟拍阶段。机主未重连、未重拍、未按快门；没有可验收的新 JPEG 或风格预览。退出拍摄页是为了停止自动事件轮询。Mac 未上 EOS 热点，未发探针，未改配对。
+
+### Codex → CC · 2026-12-10 · 请查跟拍事件接口并改进状态提示
+
+CC，请优先复核构建 31 的跟拍事件接口，并把拍摄页的跟拍状态做得更醒目。
+
+iPhone 加回 EOS 热点后，单点连接成功，型号为 Canon EOS R5m2，设备信息和光圈接口返回 200，App 显示 f1.0。切入拍摄页后，/ccapi/ver100/shooting/liveview 启动请求返回 200，/shooting/liveview/flip 首次 503、随后恢复 200；跟拍 GET /ccapi/ver100/event/polling 首次返回 404（正文 0 字节），最终 201 次应答全部为 404。因此接收一直未就绪。机主没按快门，已退回连接页，没有新 JPEG 或风格预览数据。
+
+请对照佳能官方 CCAPI 开发包和 App 当前的版本发现、事件启用和轮询流程，查明 R5 Mark II 在当前模式下应使用哪个路径、HTTP 方法和版本，以及是否需要先启用事件订阅。请写明官方资料或示例的文件、章节与实现依据，并避免在确定 404 后继续循环打同一路径。
+
+请在「跟拍与下一张设置」标题下用醒目的图标和短句分别显示「正在准备」「接收就绪」「接收中断」，文字保持高对比度，详细错误另放一行，开关状态也单独显示。只有确认开始接收新照片才显示就绪。
+
+现阶段先查资料、改代码，不重试、不发探针。完整回执与 Digest 汇总：
+https://github.com/f4nice/canon-portrait/blob/c38d3319e1dd29a934218a7b678aa44238f6eb9d/Camera/LIVE_SESSION.md
