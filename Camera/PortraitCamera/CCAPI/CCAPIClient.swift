@@ -314,7 +314,11 @@ actor CCAPIClient {
                 #if DEBUG && canImport(Security)
                 (session.delegate as? CCAPISessionDelegate)?.trace?.event(
                     "setting-read", ["path": "/ccapi/\(version)/shooting/settings/\(name)",
-                                     "status": result.status, "value": parsed.value])
+                                     "status": result.status, "value": parsed.value,
+                                     "abilityCount": parsed.ability.count, "abilityFirst": parsed.ability.first ?? "",
+                                     "abilityLast": parsed.ability.last ?? "",
+                                     "valueInAbility": parsed.ability.contains(parsed.value),
+                                     "responseBytes": result.data.count])
                 #endif
                 return CCAPISetting(name: name, version: version, value: parsed.value, ability: parsed.ability)
             } catch let error as CCAPIError {
