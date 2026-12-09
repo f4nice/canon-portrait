@@ -611,7 +611,8 @@ actor CCAPIClient {
             if let sent = answer {
                 #if DEBUG
                 var fields: [String: Any] = ["path": url.path, "upFront": upFront, "count": sent.count,
-                                             "status": http.statusCode, "repeated": repeated]
+                                             "status": http.statusCode, "repeated": repeated,
+                                             "countResumed": digest.resumed]
                 if http.statusCode == 401 {
                     // What the refusal says, without the values: a parsed challenge gives both facts, otherwise neither.
                     fields["challengeParsed"] = offered != nil
@@ -638,8 +639,12 @@ actor CCAPIClient {
                 adopted = true
                 upFront = false
                 digest.adopt(offered)
-            } else if upFront, answer != nil, !repeated {
-                // Only an up-front answer is repeated. A refused answer to a fresh challenge means a wrong login.
+            } else if answer != nil, !repeated,
+                      upFront || offered.map({ digest.differs(from: $0) == false }) == true {
+                // An up-front answer is repeated with the next count. An answer to a fresh challenge is repeated
+                // only when the camera offers the same nonce again: it still holds counts from an earlier
+                // session that this app has no record of, so the count moves well ahead.
+                if !upFront { digest.skipAhead(64) }
                 repeated = true
             } else {
                 break
@@ -691,7 +696,7 @@ actor CCAPIClient {
                 #else
                 delegate.cameraLogin = try CameraDigestLogin.load(for: profile)
                 #endif
-                delegate.digest = delegate.cameraLogin.map(CameraDigestSession.init)
+                delegate.digest = delegate.cameraLogin.map { CameraDigestSession(login: $0) }
             } else {
                 // The typed address has no pairing. Name the paired one if the certificate is then rejected.
                 delegate.pairedElsewhere = CameraAddress.displayString(for: profile.origin)

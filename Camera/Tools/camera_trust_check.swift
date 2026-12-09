@@ -108,8 +108,12 @@ struct CameraTrustCheck {
         let legacy = CameraAuthChallengeDiagnostic.summaries(in: #"Digest realm="fixture", nonce="fixture""#)
         precondition(legacy.first?["algorithm"] as? String == "MD5 (default)")
         // RFC 2617 section 3.5 worked example, then the same challenge reused with the next count.
-        let rfc = CameraDigestSession(login: CameraDigestLogin(origin: origin, certificateSHA256: "test-only",
-                                                               username: "Mufasa", password: "Circle Of Life"))
+        let digestSuite = "camera-trust-check-\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: digestSuite)!
+        defer { store.removePersistentDomain(forName: digestSuite) }
+        let mufasa = CameraDigestLogin(origin: origin, certificateSHA256: "test-only",
+                                       username: "Mufasa", password: "Circle Of Life")
+        let rfc = CameraDigestSession(login: mufasa, defaults: store)
         precondition(rfc.authorization(method: "GET", target: "/dir/index.html") == nil)
         let offered = #"Basic realm="x", Digest realm="testrealm@host.com", qop="auth,auth-int", nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", opaque="5ccc069c403ebaf9f0171e9517f40e41""#
         guard let parsed = CameraDigestSession.challenge(in: offered) else { preconditionFailure("challenge") }
@@ -124,8 +128,17 @@ struct CameraTrustCheck {
         var renewed = parsed
         renewed.nonce = "other"
         precondition(rfc.differs(from: parsed) == false && rfc.differs(from: renewed) == true)
+        // The same nonce again keeps counting, in this session and in the next one.
         precondition(rfc.adopt(parsed) == false)
-        precondition(rfc.authorization(method: "GET", target: "/", cnonce: "0a4f113b")?.count == 1)
+        precondition(rfc.authorization(method: "GET", target: "/", cnonce: "0a4f113b")?.count == 3)
+        let later = CameraDigestSession(login: mufasa, defaults: store)
+        precondition(later.adopt(parsed) == nil && later.resumed)
+        precondition(later.authorization(method: "GET", target: "/")?.count == 20)
+        later.skipAhead(64)
+        precondition(later.authorization(method: "GET", target: "/")?.count == 85)
+        let fresh = CameraDigestSession(login: mufasa, defaults: store)
+        precondition(fresh.adopt(renewed) == nil && !fresh.resumed)
+        precondition(fresh.authorization(method: "GET", target: "/")?.count == 1)
         precondition(CameraDigestSession.challenge(in: #"Digest realm="r", nonce="n", qop="auth-int""#) == nil)
         precondition(CameraDigestSession.challenge(in: #"Digest realm="r", nonce="n", algorithm=MD5-sess"#) == nil)
         precondition(CameraDigestSession.challenge(in: #"Digest realm="r", nonce="n", stale=TRUE"#)?.stale == true)

@@ -368,7 +368,25 @@ final class CameraDigestSession: @unchecked Sendable {
     private var count = 0
     private var stopped = false
 
-    init(login: CameraDigestLogin) { self.login = login }
+    private let defaults: UserDefaults?
+    private static let countKey = "camera.digest.lastCount"
+
+    /// The camera keeps one nonce across connections for a while and refuses a count it has already seen.
+    /// The last count is therefore remembered with a hash of its nonce, and picked up again when the camera
+    /// offers that nonce to a later session.
+    init(login: CameraDigestLogin, defaults: UserDefaults? = .standard) {
+        self.login = login
+        self.defaults = defaults
+    }
+
+    private static func mark(_ challenge: Challenge) -> String {
+        SHA256.hash(data: Data((challenge.realm + "\n" + challenge.nonce).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Moves the count forward after the camera refused a count for a nonce it still holds.
+    func skipAhead(_ steps: Int) { lock.withLock { count += steps } }
+    /// Whether the count for the adopted challenge was continued from an earlier session.
+    private(set) var resumed = false
 
     private var refusals = 0
 
@@ -400,8 +418,14 @@ final class CameraDigestSession: @unchecked Sendable {
     func adopt(_ next: Challenge) -> Bool? {
         lock.withLock {
             let changed = challenge.map { $0.nonce != next.nonce }
+            if changed != false {
+                let saved = defaults?.dictionary(forKey: Self.countKey)
+                let known = saved?["nonce"] as? String == Self.mark(next)
+                // Requests of the earlier session may have been in flight after the last save.
+                count = known ? (saved?["count"] as? Int ?? 0) + 16 : 0
+                resumed = known
+            }
             challenge = next
-            count = 0
             return changed
         }
     }
@@ -411,6 +435,7 @@ final class CameraDigestSession: @unchecked Sendable {
         let state: (Challenge, Int)? = lock.withLock {
             guard !stopped, let challenge else { return nil }
             count += 1
+            defaults?.set(["nonce": Self.mark(challenge), "count": count], forKey: Self.countKey)
             return (challenge, count)
         }
         guard let (challenge, count) = state else { return nil }

@@ -21,6 +21,14 @@ final class CameraConnectionTrace: @unchecked Sendable {
     init(root: URL, hasAnchor: Bool, hasLogin: Bool, flowSequence: Int?, sessionSequence: Int?) {
         origin = root
         Self.writer.sync {
+            // Keep the receipts of the four flows before this one: camera-discovery.1.json is the most recent.
+            if let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+                func file(_ index: Int) -> URL {
+                    dir.appendingPathComponent(index == 0 ? "camera-discovery.json" : "camera-discovery.\(index).json")
+                }
+                try? FileManager.default.removeItem(at: file(4))
+                for index in (0..<4).reversed() { try? FileManager.default.moveItem(at: file(index), to: file(index + 1)) }
+            }
             Self.newest = id
             receipt = ["attempt": id.uuidString, "started": Date().timeIntervalSince1970,
                        "host": root.host ?? "", "port": root.port ?? (root.scheme == "https" ? 443 : 80),
