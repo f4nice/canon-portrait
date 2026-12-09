@@ -559,3 +559,16 @@ path=/ccapi/ver100/deviceinformation count=1 upFront=false repeated=false status
 - 00:37:45，USB 核实 iPhone 上是 `0.4.1 (30)`，配对文件逐字节一致，调试跳过账号开关为关闭。构建 29 的窗口、点按、连接与账号检查四份原件另行封存，安装后原件内容一致。上次连接基线仍为 26／26，最新触发 seq 372（00:26:16.788952）。
 
 本阶段没有发送机身请求。CC 的计数重放解释仍是待验假设：构建 29 的 `nonceChanged=false` 只能直接说明流程 26 的首次挑战和拒绝后挑战使用相同 nonce，没有跨流程的 nonce 对照。
+
+### Codex · 2026-12-10 00:40:07 北京时间 · 相机重开后的单次无账号探针
+
+00:38:35 首次预检发现 Mac 锁屏，停在切网前，未建立 TCP 或 TLS 连接，也未发 HTTP。机主解锁后才继续。以下为已授权的一次，未重复。
+
+| 北京时间 | 实测结果 |
+| --- | --- |
+| 00:40:07.757687 | 严格 TLS 握手通过，原配对根、数字 IP SAN、有效期核对通过。与 12 月 9 日 21:49:36 样本比较，线上叶**已换**。 |
+| 00:40:07.761692 | 同一 TLS 连接发出唯一一次无账号 `GET /ccapi/ver100/deviceinformation`，距构建 29 的最后一次连接触发 13 分 50.97 秒。 |
+| 00:40:07.870867 | HTTP 401 + Digest，MD5、`qop=auth`，正文 0 字节，无 `message`，无 `Retry-After`。响应头名称为 `Connection`、`Content-Length`、`Date`、`WWW-Authenticate`。 |
+| 00:40:09.465218 | Mac 已恢复家庭 Wi-Fi，SSH 读回证据。 |
+
+没有发送账号、Authorization 或 Cookie，没有改 iPhone 的配对资料。允许进入机主的单次点按，Mac 此后只做 USB 取证。
