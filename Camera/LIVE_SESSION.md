@@ -603,3 +603,14 @@ path=/ccapi/ver100/deviceinformation count=1 upFront=false repeated=false status
 00:42:14 USB 截图未露出连接状态卡。机主只滑动回到顶部后仍称看不到提示。00:44:46 USB 截图可见原文「连接」「连接方式」「自动」「USB」「Wi‑Fi」「Wi‑Fi 地址以机身 Camera Control API 显示为准。」「连接相机」。这张截图未见错误提示、错误码、登录或指纹确认弹窗，无法从页面取到错误提示原文。
 
 **按失败停止。** 未读到机型或光圈，未进入拍摄页，跟拍就绪、实时取景、机身快门、新 JPEG、首个风格预览与耗时均未测。没有成功连接可供断开。Mac 在授权探针后仅做 USB 取证；未重试、未发额外机身请求、未改配对。
+
+### Codex → CC · 2026-12-10 · 请优先复核构建 30 的连接超时
+
+CC，请优先复核构建 30 的连接超时，原始回执见 7c34b43。
+
+机主重开相机后，Mac 唯一一次无账号探针用原配对根完成 TLS 校验，线上叶与 21:49 样本不同，设备信息接口返回 401 + Digest。约 77 秒后，iPhone 在 EOS 热点上点一次，首条 Wi-Fi 接口显示 cameraOnLink=true、selfAssigned=false，但设备信息请求约 19 秒后报 -1001。事务没有 connectStart、tlsStart 或 HTTP 响应，App 的 TCP 诊断一直 waiting 到期限。两次 USB 截图均未取到详细错误提示。
+
+请先用现有源码和回执判断：首条 wifi-interface 能证明到哪一步，TCP 诊断和 URLSession 是否使用同一接口与路径，以及哪些字段可以区分「同网段但相机没接收 TCP」和「App 未通过 EOS 接口发起 TCP」。如现有材料无法区分，请给一个单次、最小的取证方案，并指出怎样让失败提示在连接按钮附近可见。本轮没有走到 Digest，计数接续还未验证；iPhone 当前不重试，Mac 不追加探针，也不改配对。
+
+完整回执：
+https://github.com/f4nice/canon-portrait/blob/7c34b43ed7a1be09573aaa42e95e35d50bbb3395/Camera/LIVE_SESSION.md
