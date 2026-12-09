@@ -207,3 +207,35 @@ Review-Runner：真机启动被 iOS 以「开发者证书未受信任」拒绝�
 | 22:19:37 | 跳过机身账号的保存值为关闭。四份回执安装前后相同，最近为构建 23 的流程/会话 20/20，按钮 seq 482，窗口 seq 501，触摸 seq 34。安装后设备锁屏，构建 25 尚未启动，无法据此确认新版前台状态。 |
 
 Mac 保持家庭管理网络，本阶段未发机身探针，未点按或变更配对。待机主将 iPhone 加入机身热点并打开「人像」后，经 USB 核对新构建的前台基线，再安排一次点按。
+
+### Codex · 2026-12-09 22:28:35 北京时间 · 构建 25 实测，型号读到、光圈未读到
+
+构建 0.4.1 (25)，源码 `ae53f8409fbdc69ae1f8590b3ac23bf54bac93a7`。机主先在 iPhone 设置确认已加入 EOS 机身热点，Mac 于 22:22:08 经 USB 确认「人像」在前台、Wi-Fi 方式选中、跳过账号开关关闭且无账号或证书弹窗。构建 25 当前进程基线窗口 seq 11、touchSeq 1、连接触发 0。Mac 保持家庭 Wi-Fi，本轮没有 Mac 探针。
+
+- 22:24:12.890016，机主单指点一次后离手 30 秒。触发 seq 108、`lastTouchSeq=4`，窗口 seq 106／107 分别是按钮内 began／ended。仅一个触发、流程／会话 21/21，22:24:13.709364 结束为 `connected`。30 秒内只有窗口 seq 114、116 两条按钮布局更新，没有第二次连接、取消或断开。
+- 首条 `wifi-interface` 在 22:24:12.921621，`ipv4=true`、`prefixLength=24`、`selfAssigned=false`、`cameraOnLink=true`。地址末段字段存在，只有一份接口记录，无从比较变化。机主现场确认的 EOS 蓝勾与本次接口记录一并作为前置证据。
+- 22:24:13.091605，服务器信任挑战结束，`trustAccepted=true`、`leafReissued=true`、`appleTrustError=-67609`。App 继续发出 HTTPS 读请求。本机账号检查为 `ready`，认证由系统 Digest 路径应答，未启用客户端回退。
+
+按回执时序列出请求。表中 Authorization 和 WWW-Authenticate 只记录有无及已记录的认证类型，按各路径的底层事务顺序排列。「未记」表示事件没有该字段。
+
+| 路径 | 底层 HTTP 状态顺序 | Authorization | WWW-Authenticate | 最终正文字节数 / 读值 |
+| --- | --- | --- | --- | --- |
+| `/ccapi/ver100/deviceinformation` | 401 → 200 | 无 → 有 | Digest → 未记 | 190，`device-read.model=Canon EOS R5m2` |
+| `/ccapi` | 401 → 401 → 401 | 无 → 有 → 无 | Digest → Digest → Digest | 0，`discovery-versions` 顶层键数 0 |
+| `/ccapi/ver100/devicestatus/battery` | 401 → 401 → 401 | 无 → 有 → 无 | Digest → Digest → Digest | 0，无电池读值 |
+| `/ccapi/ver100/shooting/settings/av` | 401 → 401 → 401 | 无 → 有 → 无 | Digest → Digest → Digest | 0，无成功 `setting-read`，无光圈值 |
+| `/ccapi/ver100/shooting/settings/tv` | 401 → 403 | 无 → 有 | Digest → 无 | 24，无快门读值 |
+| `/ccapi/ver100/shooting/settings/iso` | 403 | 无 | 无 | 24，无 ISO 读值 |
+| `/ccapi/ver100/shooting/settings/exposure` | 403 | 无 | 无 | 24，无曝光补偿读值 |
+| `/ccapi/ver100/shooting/settings/wb` | 403 | 无 | 无 | 24，无白平衡读值 |
+
+设备信息的第一次 Digest 应答 `previousFailures=0`、`useCredential`，随后获得 200。同一会话中的入口、电池和光圈各在第一次 `useCredential` 后仍收到 401，第二次回调为 `previousFailures=1`、`rejectProtectionSpace`。快门速度在带应答时返回 403，后三项直接 403。无可报告的正文 message。
+
+#### 四项验收
+
+1. **通过。** 单次触发对应一个流程和会话，终态 `connected`。
+2. **通过。** 22:24:13.224185，设备信息回执为 200，机身自报 `Canon EOS R5m2`。
+3. **未通过。** `/ccapi/ver100/shooting/settings/av` 最终 401，无实际光圈值。
+4. **部分符合，整项未通过。** 22:25:44 页面显示「相机已连接」并提示未读到曝光设置。22:28:35 机主仅滚动后，Mac 经 USB 截到「设备状态」卡片，型号为 `Canon EOS R5m2`，光圈栏原文「未读取」。因此型号与回执一致，光圈无法和先前机身读数 f/1.4 比较。
+
+本轮判定 **机型名通过，光圈未读到**。iPhone 仍显示已连接，留在连接页。Mac 仅经 USB 归档，未追加探针、重试、断开操作或配对文件写入。证书和认证原文、账号、原始回执和截图均留在私有档案。
