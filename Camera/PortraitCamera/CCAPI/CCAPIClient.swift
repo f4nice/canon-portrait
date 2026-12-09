@@ -605,7 +605,17 @@ actor CCAPIClient {
         var result = try await session.data(for: request)
         guard let http = result.1 as? HTTPURLResponse else { return result }
         if let early {
-            note(["upFront": true, "count": early.count, "status": http.statusCode])
+            var fields: [String: Any] = ["upFront": true, "count": early.count, "status": http.statusCode]
+            if http.statusCode == 401 {
+                // What the refusal says, without the values: a parsed challenge gives both facts, otherwise neither.
+                let offered = http.value(forHTTPHeaderField: "WWW-Authenticate").flatMap(CameraDigestSession.challenge(in:))
+                fields["challengeParsed"] = offered != nil
+                if let offered {
+                    fields["stale"] = offered.stale
+                    if let changed = digest.differs(from: offered) { fields["nonceChanged"] = changed }
+                }
+            }
+            note(fields)
             if (200...299).contains(http.statusCode) { delegate.digestAnswered(path: url.path) }
         }
         guard http.statusCode == 401, !digest.rejected,

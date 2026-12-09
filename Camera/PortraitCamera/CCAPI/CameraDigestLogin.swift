@@ -386,6 +386,9 @@ final class CameraDigestSession: @unchecked Sendable {
         return nil
     }
 
+    /// Whether a challenge carries a different nonce from the one in use, nil when none is in use.
+    func differs(from next: Challenge) -> Bool? { lock.withLock { challenge.map { $0.nonce != next.nonce } } }
+
     /// Starts answering from this challenge. Returns whether its nonce differs from the one in use, nil for the first.
     @discardableResult
     func adopt(_ next: Challenge) -> Bool? {

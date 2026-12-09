@@ -121,6 +121,9 @@ struct CameraTrustCheck {
         let two = rfc.authorization(method: "GET", target: "/dir/index.html", cnonce: "0a4f113b")
         precondition(two?.count == 2 && two?.header.contains("nc=00000002") == true)
         precondition(two?.header.contains("6629fae49393a05397450978507c4ef1") == false)
+        var renewed = parsed
+        renewed.nonce = "other"
+        precondition(rfc.differs(from: parsed) == false && rfc.differs(from: renewed) == true)
         precondition(rfc.adopt(parsed) == false)
         precondition(rfc.authorization(method: "GET", target: "/", cnonce: "0a4f113b")?.count == 1)
         precondition(CameraDigestSession.challenge(in: #"Digest realm="r", nonce="n", qop="auth-int""#) == nil)
