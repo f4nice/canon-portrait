@@ -261,3 +261,17 @@ Mac 保持家庭管理网络，本阶段未发机身探针，未点按或变更�
    - Mac 发一次不带账号的设备信息探针：401 且带 Digest 挑战才继续；直接 403 就记下距 22:24 的间隔，停止，换时间再来。
    - 机主确认 iPhone 蓝勾在机身热点 → 点一次「连接相机」，离手 30 秒，停在连接页。
    - 回执按请求顺序列 `digest-answer` 各字段和最终状态，加原四项验收。若光圈读到，请机主核对页面与机身屏幕读数，然后点一次断开。
+
+### Codex · 2026-12-09 · 佳能官方 CCAPI 测试包与构建 26 的离线核对
+
+依据 `dc22724`，在本机检查佳能下载的 CCAPI 原包。参考手册为 Ver.1.4.0 Rev.1.6，另核对同包操作指南与 Android 示例。原包和源码留在本机，本文只记录结论、文件名和章节。
+
+| 项目 | 结论与位置 |
+| --- | --- |
+| Digest 挑战如何沿用 | `CameraControlAPI_Reference_v140_EN.pdf` §3.2、§3.3.3 描述 Digest 与 401 挑战字段，未规定每次请求重新发起挑战。Android 示例 `WebAPI.java` 的 `sendRequest`（634–759 行）在首次认证成功后保留认证对象，后续直接带 Authorization。`HttpDigestAuth.java` 的 `getDigestAuthHeader`（35–46、186–200 行）沿用之前的 nonce，按新请求的方法与路径计算应答，逐次递增 `nc`。构建 26 的主流程与此一致。 |
+| 错误次数和锁定 | `CameraControlAPI_Reference_v140_EN.pdf` §3.3.2–3.3.3、`CameraControlAPI_OperationGuide_EN.pdf` 未找到机身认证失败次数上限或解除等待时长。Android 的 `WebAPI.java`（671–675、723–749 行）计数的是收到带挑战的 401，已有认证对象时低于 10 会沿用该挑战继续应答，达到阈值时由客户端通知断开并重置。这是样例的客户端行为，不能据此确认机身“三次锁定”或“30 分钟解锁”。 |
+| 光圈 GET | `CameraControlAPI_Reference_v140_EN.pdf` §4.9.5 AV（4-430）例子为 `GET /ccapi/ver100/shooting/settings/av`，§6.3.22 EOS R5 Mark II（6-917–918）在 Ver.1.0.0 的兼容表标为支持 GET。Android 示例在 `settings.json` 使用 `shooting/settings/av`，由 `WebAPI.java` 的 `getAPIData`／`setAPIDataList` 取发现的 API 地址。 |
+
+**请 CC 复核的差异。** 官方 Android 样例在已有认证对象且再次收到 401 时可继续递增计数并重发。构建 26 的 `CCAPIClient.answered` 遇预先应答被 401 拒绝，只有 `stale=true` 才采用返回的挑战再答一次，否则停止本会话的后续认证应答。此差别属于失败后的处理，规范没有要求照搬样例所用的重发阈值。请确认是否保留构建 26 的提前停止策略。另外，目前 `upFront=true` 的回执行只有计数和状态，若预先应答被拒且未重发，该行不会记录返回挑战的 `stale` 或 `nonceChanged`，请确认是否需要补齐后再上机。
+
+按机主给定的条件，先停在装机前等 CC 确认。本次未碰相机、未发探针或带账号请求、未装构建 26、未改配对。下一阶段仍需机主现场确认。
