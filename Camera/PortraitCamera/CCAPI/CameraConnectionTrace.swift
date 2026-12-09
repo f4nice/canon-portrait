@@ -38,6 +38,7 @@ final class CameraConnectionTrace: @unchecked Sendable {
             previousAddressDigest = defaults.data(forKey: Self.localAddressKey)
         }
         event("session-created")
+        event("wifi-interface", Self.wifiInterfaceFields(camera: root.host))
         monitor.pathUpdateHandler = { [weak self] path in
             self?.event("wifi-path", Self.pathFields(path))
         }
@@ -45,6 +46,31 @@ final class CameraConnectionTrace: @unchecked Sendable {
     }
 
     deinit { monitor.cancel() }
+
+    /// What the phone's own Wi-Fi interface says about reaching the camera, read locally without any traffic.
+    /// `cameraOnLink` false means the phone is not on the camera's subnet, so the request cannot arrive.
+    static func wifiInterfaceFields(camera host: String?) -> [String: Any] {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return ["interfaceRead": false] }
+        defer { freeifaddrs(list) }
+        var fields: [String: Any] = ["interfaceRead": true, "ipv4": false]
+        var camera = in_addr()
+        let cameraIsIPv4 = host.map { inet_pton(AF_INET, $0, &camera) == 1 } ?? false
+        for item in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let entry = item.pointee
+            guard String(cString: entry.ifa_name) == "en0", let address = entry.ifa_addr,
+                  address.pointee.sa_family == sa_family_t(AF_INET), let mask = entry.ifa_netmask else { continue }
+            let local = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+            let bits = mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+            fields["ipv4"] = true
+            fields["localAddressLastSegment"] = String(UInt32(bigEndian: local) & 0xff)
+            fields["prefixLength"] = bits.nonzeroBitCount
+            fields["selfAssigned"] = UInt32(bigEndian: local) >> 16 == 0xA9FE
+            if cameraIsIPv4 { fields["cameraOnLink"] = local & bits == camera.s_addr & bits }
+            break
+        }
+        return fields
+    }
 
     static func pathFields(_ path: NWPath) -> [String: Any] {
         var info: [String: Any] = ["status": String(describing: path.status),
@@ -166,6 +192,7 @@ final class CameraConnectionTrace: @unchecked Sendable {
     func probeTCP() {
         guard let host = origin.host, let port = UInt16(exactly: origin.port ?? (origin.scheme == "https" ? 443 : 80)),
               let endpointPort = NWEndpoint.Port(rawValue: port) else { return }
+        event("wifi-interface", Self.wifiInterfaceFields(camera: host))
         let params = NWParameters.tcp
         params.requiredInterfaceType = .wifi
         let connection = NWConnection(host: .init(host), port: endpointPort, using: params)
