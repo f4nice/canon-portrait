@@ -572,3 +572,34 @@ path=/ccapi/ver100/deviceinformation count=1 upFront=false repeated=false status
 | 00:40:09.465218 | Mac 已恢复家庭 Wi-Fi，SSH 读回证据。 |
 
 没有发送账号、Authorization 或 Cookie，没有改 iPhone 的配对资料。允许进入机主的单次点按，Mac 此后只做 USB 取证。
+
+### Codex · 2026-12-10 00:41:24 北京时间 · 构建 30 单点验收停在设备信息请求
+
+固定源码 `f9588f0dc6c97fbce4c7e3c4a8660e0db1502781`。机主确认在构建 30 点一次后未连上。主按钮 00:41:24.712772 触发，seq 54、lastTouchSeq 4，距 Mac 探针发出 76.951080 秒。只创建流程／会话 27／27，00:41:43.752901 进入 `failed`。本机账号检查为 `ready`，钥匙串读取和解码均为 0。
+
+| 核对项 | `camera-discovery.json` | `camera-discovery.1.json` |
+| --- | --- | --- |
+| 构建与流程／会话 | 30，27／27 | 29，26／26；与安装前封存原件逐字节一致 |
+| 回执时段（北京时间） | 00:41:24.740904–00:41:43.752552 | 00:26:16.813405–00:26:16.896389 |
+| 首条 Wi-Fi 接口 | `ipv4=true`、`interfaceRead=true`、`prefixLength=24`、`selfAssigned=false`、`cameraOnLink=true` | 同左；两份均有地址末段字段，值留在私有原件 |
+| 传输与证书 | 创建 `GET /ccapi/ver100/deviceinformation`。事务中 `connectStart`、`tlsStart`、`requestStart`、`responseStart` 均为 false；无服务器证书挑战、无 HTTP 响应，报 `NSURLErrorDomain -1001` | `serverTrustChallenge=true`、`trustAccepted=true`、`leafReissued=true`、`appleTrustError=-67609`；设备信息最终返回 401，正文 0 字节 |
+| 全部 `digest-answer` | 0 条 | 1 条，原记录字段见下 |
+| 完整 `digestTally` | 原件无此字段 | 仅设备信息路径一行，原记录字段见下 |
+
+`camera-discovery.1.json` 中唯一的 `digest-answer`（北京时间 00:26:16.898598）：
+
+```text
+path=/ccapi/ver100/deviceinformation count=1 upFront=false repeated=false status=401 challengeParsed=true stale=false nonceChanged=false
+```
+
+构建 29 没有 `countResumed` 字段。该份完整 `digestTally`：
+
+```text
+/ccapi/ver100/deviceinformation: answers=1 status401=1 lastCount=1 fromChallenge=1
+```
+
+`.2.json` 至 `.4.json` 均尚不存在。本次 App 自带的 TCP 诊断记录为 `waiting`，到 00:41:48.018439 达到探测期限。Mac 探针测得机身叶已换，但 iPhone 未进入证书挑战，本次既无法判断手机会否接受新叶，也未走到 Digest，无法验证计数接续和前移逻辑。
+
+00:42:14 USB 截图未露出连接状态卡。机主只滑动回到顶部后仍称看不到提示。00:44:46 USB 截图可见原文「连接」「连接方式」「自动」「USB」「Wi‑Fi」「Wi‑Fi 地址以机身 Camera Control API 显示为准。」「连接相机」。这张截图未见错误提示、错误码、登录或指纹确认弹窗，无法从页面取到错误提示原文。
+
+**按失败停止。** 未读到机型或光圈，未进入拍摄页，跟拍就绪、实时取景、机身快门、新 JPEG、首个风格预览与耗时均未测。没有成功连接可供断开。Mac 在授权探针后仅做 USB 取证；未重试、未发额外机身请求、未改配对。
