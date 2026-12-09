@@ -323,3 +323,33 @@ Mac 保持家庭管理网络，本阶段未发机身探针，未点按或变更�
 Mac 探针满足 401 和 Digest 的条件后，主聊天已通知机主只点一次。机主回复由本人操作手机和相机，尚未确认已点。23:11:33 的 USB 回读时 iPhone 已锁屏，同一构建 27 进程的窗口 seq 从 108 增到 112，touchSeq 仍为 5，连接按钮档案逐字节未变。连接诊断与本机账号回执也未变，最后为构建 25 的流程和会话 21/21。构建 27 没有新的连接触发、TLS、HTTP 或 `digest-answer` 记录。
 
 本阶段是等待手机单次点按，尚无手机端验收结果。没有重复 Mac 探针，也没有代点或修改配对。
+
+### Codex · 2026-12-09 23:19:57 北京时间 · 构建 27 单次实测，型号与光圈读出
+
+真机为 0.4.1 (27)，固定源码 `02cabd7d0b5a5c32739924d4b97307d7262ed7fd`。机主确认连着 EOS 热点，单指点一次并离手 30 秒。触发发生于 23:17:18.963441，距 Mac 单次 GET 9 分 20.062684 秒。触发 seq 117，`lastTouchSeq=6`，对应按钮内窗口 seq 115（began，开机 239122.750115 秒）和 seq 116（ended，239122.854218 秒）。30 秒内只有一次连接触发，建立流程和会话 22/22，23:17:19.232206 的 `flow-finished` 为 `connected`。
+
+首条 `wifi-interface` 为 `prefixLength=24`、`selfAssigned=false`、`cameraOnLink=true`。本机账号检查为 `ready`。有 TLS 信任挑战，`trustAccepted=true`、`leafReissued=true`、`appleTrustError=-67609`。
+
+#### Digest 应答与最终状态
+
+设备信息第一次未带应答时收到 401，App 自行生成 Digest 应答后返回 200。随后七个 GET 均预先带应答，在同一挑战下计数依次为 2 到 8，均返回 200。「—」表示回执没有该字段。首条应答使用已解析的挑战，当前字段口径不写 `challengeParsed`，也没有上一 nonce 可比。其余预先应答均获 200，因此本轮未触发构建 27 的 `upFront=true` 且 401 诊断分支。
+
+| path | upFront | count | status | challengeParsed | stale | nonceChanged | 最终状态 |
+| --- | --- | ---: | ---: | --- | --- | --- | --- |
+| `/ccapi/ver100/deviceinformation` | false | 1 | 200 | — | false | — | 200，190 字节，`Canon EOS R5m2` |
+| `/ccapi` | true | 2 | 200 | — | — | — | 200，27 字节 |
+| `/ccapi/ver100/devicestatus/battery` | true | 3 | 200 | — | — | — | 200，68 字节 |
+| `/ccapi/ver100/shooting/settings/av` | true | 4 | 200 | — | — | — | 200，`f1.0` |
+| `/ccapi/ver100/shooting/settings/tv` | true | 5 | 200 | — | — | — | 200 |
+| `/ccapi/ver100/shooting/settings/iso` | true | 6 | 200 | — | — | — | 200 |
+| `/ccapi/ver100/shooting/settings/exposure` | true | 7 | 200 | — | — | — | 200 |
+| `/ccapi/ver100/shooting/settings/wb` | true | 8 | 200 | — | — | — | 200 |
+
+#### 四项验收
+
+1. **通过。** 一次点按对应一个流程和会话，终态 `connected`。
+2. **通过。** 23:17:19.086316，`device-read` 为 200，机身自报 `Canon EOS R5m2`。
+3. **通过。** 23:17:19.122646，`setting-read` 的 `/ccapi/ver100/shooting/settings/av` 为 200，实际回执值 `f1.0`。
+4. **页面和回执一致，机身同期读数待确认。** 23:19:57 USB 截图实读「设备状态」卡片显示 `Canon EOS R5m2`、光圈 `f1.0`，同屏显示「断开相机」。前一轮的机身光圈读数不作为本轮同期对照。
+
+Mac 本阶段只经 USB 封存，没有追加机身请求、代点、重试或配对文件写入。截图和四份原始档案留在私有证据目录。待机主确认机身光圈后再记录最终第 4 项和断开结果。
