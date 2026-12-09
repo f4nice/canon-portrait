@@ -107,6 +107,28 @@ struct CameraTrustCheck {
         precondition(unknown.first?["algorithm"] as? String == "other" && unknown.first?["qop"] as? [String] == ["other"])
         let legacy = CameraAuthChallengeDiagnostic.summaries(in: #"Digest realm="fixture", nonce="fixture""#)
         precondition(legacy.first?["algorithm"] as? String == "MD5 (default)")
+        // RFC 2617 section 3.5 worked example, then the same challenge reused with the next count.
+        let rfc = CameraDigestSession(login: CameraDigestLogin(origin: origin, certificateSHA256: "test-only",
+                                                               username: "Mufasa", password: "Circle Of Life"))
+        precondition(rfc.authorization(method: "GET", target: "/dir/index.html") == nil)
+        let offered = #"Basic realm="x", Digest realm="testrealm@host.com", qop="auth,auth-int", nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", opaque="5ccc069c403ebaf9f0171e9517f40e41""#
+        guard let parsed = CameraDigestSession.challenge(in: offered) else { preconditionFailure("challenge") }
+        precondition(parsed.qop && !parsed.stale && parsed.algorithm == nil)
+        precondition(rfc.adopt(parsed) == nil)
+        let one = rfc.authorization(method: "GET", target: "/dir/index.html", cnonce: "0a4f113b")
+        precondition(one?.count == 1 && one?.header.contains(#"response="6629fae49393a05397450978507c4ef1""#) == true)
+        precondition(one?.header.contains("nc=00000001") == true && one?.header.contains(#"uri="/dir/index.html""#) == true)
+        let two = rfc.authorization(method: "GET", target: "/dir/index.html", cnonce: "0a4f113b")
+        precondition(two?.count == 2 && two?.header.contains("nc=00000002") == true)
+        precondition(two?.header.contains("6629fae49393a05397450978507c4ef1") == false)
+        precondition(rfc.adopt(parsed) == false)
+        precondition(rfc.authorization(method: "GET", target: "/", cnonce: "0a4f113b")?.count == 1)
+        precondition(CameraDigestSession.challenge(in: #"Digest realm="r", nonce="n", qop="auth-int""#) == nil)
+        precondition(CameraDigestSession.challenge(in: #"Digest realm="r", nonce="n", algorithm=MD5-sess"#) == nil)
+        precondition(CameraDigestSession.challenge(in: #"Digest realm="r", nonce="n", stale=TRUE"#)?.stale == true)
+        precondition(CameraDigestSession.target(of: URL(string: "https://192.0.2.44/ccapi/ver100/a?b=c%20d")!) == "/ccapi/ver100/a?b=c%20d")
+        rfc.reject()
+        precondition(rfc.rejected && rfc.authorization(method: "GET", target: "/") == nil)
         print("Camera HTTPS: scoped origin, signature chain, IP SAN and expiry verified")
     }
 }

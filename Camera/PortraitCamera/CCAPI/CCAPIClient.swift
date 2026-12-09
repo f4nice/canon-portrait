@@ -554,7 +554,11 @@ actor CCAPIClient {
 
     private static func load(_ request: URLRequest, session: URLSession,
                              traceSuccess: Bool = false) async throws -> (Data, URLResponse) {
+        #if canImport(Security)
+        let result = try await answered(request, session: session)
+        #else
         let result = try await session.data(for: request)
+        #endif
         #if DEBUG && canImport(Security)
         if let url = request.url, let http = result.1 as? HTTPURLResponse,
            let delegate = session.delegate as? CCAPISessionDelegate {
@@ -580,6 +584,54 @@ actor CCAPIClient {
         #endif
         return result
     }
+
+    #if canImport(Security)
+    /// Sends one request with the session's Digest answer. The first request takes the camera's challenge and
+    /// answers it once; later ones are answered up front from the same challenge. A refused answer is not retried.
+    private static func answered(_ original: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
+        guard let delegate = session.delegate as? CCAPISessionDelegate, let digest = delegate.digest,
+              let url = original.url, let method = original.httpMethod else {
+            return try await session.data(for: original)
+        }
+        let target = CameraDigestSession.target(of: url)
+        func note(_ fields: [String: Any]) {
+            #if DEBUG
+            delegate.trace?.event("digest-answer", fields.merging(["path": url.path]) { old, _ in old })
+            #endif
+        }
+        var request = original
+        let early = digest.authorization(method: method, target: target)
+        if let early { request.setValue(early.header, forHTTPHeaderField: "Authorization") }
+        var result = try await session.data(for: request)
+        guard let http = result.1 as? HTTPURLResponse else { return result }
+        if let early {
+            note(["upFront": true, "count": early.count, "status": http.statusCode])
+            if (200...299).contains(http.statusCode) { delegate.digestAnswered(path: url.path) }
+        }
+        guard http.statusCode == 401, !digest.rejected,
+              let header = http.value(forHTTPHeaderField: "WWW-Authenticate"),
+              let challenge = CameraDigestSession.challenge(in: header) else {
+            if early != nil, http.statusCode == 401 || http.statusCode == 403 { digest.reject() }
+            return result
+        }
+        // An answer the camera refused is final unless the camera says only the nonce went stale.
+        guard early == nil || challenge.stale else {
+            digest.reject()
+            return result
+        }
+        let changed = digest.adopt(challenge)
+        guard let answer = digest.authorization(method: method, target: target) else { return result }
+        request.setValue(answer.header, forHTTPHeaderField: "Authorization")
+        delegate.digestAnswered(path: url.path)
+        result = try await session.data(for: request)
+        let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+        var fields: [String: Any] = ["upFront": false, "count": answer.count, "status": status, "stale": challenge.stale]
+        if let changed { fields["nonceChanged"] = changed }
+        note(fields)
+        if status == 401 || status == 403 { digest.reject() }
+        return result
+    }
+    #endif
 
     private static func failure(for error: URLError, session: URLSession) -> Error {
         let mapped = map(error)
@@ -618,6 +670,7 @@ actor CCAPIClient {
                 #else
                 delegate.cameraLogin = try CameraDigestLogin.load(for: profile)
                 #endif
+                delegate.digest = delegate.cameraLogin.map(CameraDigestSession.init)
             } else {
                 // The typed address has no pairing. Name the paired one if the certificate is then rejected.
                 delegate.pairedElsewhere = CameraAddress.displayString(for: profile.origin)
@@ -669,6 +722,12 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
     // Configured before the session is created. Each session is restricted to one camera origin.
     fileprivate var cameraTrust: CameraTrustProfile?
     fileprivate var cameraLogin: CameraDigestLogin?
+    /// Answers Digest challenges for this session. The system's own Digest handling is not used.
+    fileprivate var digest: CameraDigestSession?
+    fileprivate func digestAnswered(path: String) {
+        guard path == CCAPIClient.deviceInformationPath else { return }
+        decisionLock.withLock { deviceAnswer = true }
+    }
     private let decisionLock = NSLock()
     private var failure: CameraPairingFailure?
     fileprivate var pairingFailure: CameraPairingFailure? { decisionLock.withLock { failure } }
@@ -782,17 +841,8 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
         } else if isTrust || level == "session" {
             disposition = .performDefaultHandling
             label = "performDefaultHandling"
-        } else if let login = cameraLogin?.credential(for: space, failures: challenge.previousFailureCount) {
-            credential = login
-            decisionLock.withLock {
-                if deviceDigestChallenge { deviceAnswer = true }
-                #if DEBUG
-                systemDigestAnswers += 1
-                #endif
-            }
-            disposition = .useCredential
-            label = "useCredential"
         } else {
+            // Digest is answered in `answered(_:session:)`; rejecting here hands the 401 back to it.
             #if DEBUG
             if skipLogin && deviceDigestChallenge {
                 decisionLock.withLock { skippedLoginChallenge = true }

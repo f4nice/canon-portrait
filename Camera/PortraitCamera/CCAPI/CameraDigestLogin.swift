@@ -1,4 +1,5 @@
 #if canImport(Security)
+import CryptoKit
 import Foundation
 import Security
 
@@ -304,7 +305,7 @@ enum CameraAuthChallengeDiagnostic {
     }
 
     /// Parameters of every challenge in the header, scheme under the "scheme" key, all keys lowercased.
-    private static func challenges(in header: String) -> [[String: String]] {
+    static func challenges(in header: String) -> [[String: String]] {
         var result: [[String: String]] = []
         let text = Array(header)
         var index = 0
@@ -341,6 +342,100 @@ enum CameraAuthChallengeDiagnostic {
             if !result.isEmpty { result[result.count - 1][word.lowercased()] = value }
         }
         return result
+    }
+}
+
+/// Digest answers for one camera session.
+///
+/// The camera accepts the first answer after a challenge and rejects later answers that start over with a
+/// fresh challenge. So the nonce of the first accepted challenge is kept and every later request is
+/// answered up front with the next count, the way browsers do. A rejected answer ends answering for the
+/// session, because the camera refuses all requests after a few wrong answers.
+final class CameraDigestSession: @unchecked Sendable {
+    struct Challenge: Equatable {
+        var realm: String
+        var nonce: String
+        var opaque: String?
+        var algorithm: String?
+        var qop: Bool
+        var stale: Bool
+    }
+
+    private let login: CameraDigestLogin
+    private let lock = NSLock()
+    private var challenge: Challenge?
+    private var count = 0
+    private var stopped = false
+
+    init(login: CameraDigestLogin) { self.login = login }
+
+    var rejected: Bool { lock.withLock { stopped } }
+    func reject() { lock.withLock { stopped = true; challenge = nil } }
+
+    /// The first Digest challenge this client can answer: MD5 or SHA-256, with `qop=auth` or none.
+    static func challenge(in header: String) -> Challenge? {
+        for parameters in CameraAuthChallengeDiagnostic.challenges(in: header) where parameters["scheme"] == "digest" {
+            guard let realm = parameters["realm"], let nonce = parameters["nonce"], !nonce.isEmpty else { continue }
+            let algorithm = parameters["algorithm"]
+            guard ["MD5", "SHA-256"].contains(algorithm?.uppercased() ?? "MD5") else { continue }
+            let choices = parameters["qop"]?.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            guard choices == nil || choices?.contains("auth") == true else { continue }
+            return Challenge(realm: realm, nonce: nonce, opaque: parameters["opaque"], algorithm: algorithm,
+                             qop: choices != nil, stale: parameters["stale"]?.lowercased() == "true")
+        }
+        return nil
+    }
+
+    /// Starts answering from this challenge. Returns whether its nonce differs from the one in use, nil for the first.
+    @discardableResult
+    func adopt(_ next: Challenge) -> Bool? {
+        lock.withLock {
+            let changed = challenge.map { $0.nonce != next.nonce }
+            challenge = next
+            count = 0
+            return changed
+        }
+    }
+
+    /// The Authorization value for one request and its count, or nil before the first challenge and after a rejection.
+    func authorization(method: String, target: String, cnonce: String? = nil) -> (header: String, count: Int)? {
+        let state: (Challenge, Int)? = lock.withLock {
+            guard !stopped, let challenge else { return nil }
+            count += 1
+            return (challenge, count)
+        }
+        guard let (challenge, count) = state else { return nil }
+        let sha256 = challenge.algorithm?.uppercased() == "SHA-256"
+        func hash(_ text: String) -> String {
+            let bytes = Data(text.utf8)
+            let digest: [UInt8] = sha256 ? Array(SHA256.hash(data: bytes)) : Array(Insecure.MD5.hash(data: bytes))
+            return digest.map { String(format: "%02x", $0) }.joined()
+        }
+        func quoted(_ text: String) -> String {
+            "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
+        let first = hash("\(login.username):\(challenge.realm):\(login.password)")
+        let second = hash("\(method):\(target)")
+        var fields = ["username=" + quoted(login.username), "realm=" + quoted(challenge.realm),
+                      "nonce=" + quoted(challenge.nonce), "uri=" + quoted(target)]
+        if let algorithm = challenge.algorithm { fields.append("algorithm=" + algorithm) }
+        if challenge.qop {
+            let counter = String(format: "%08x", count)
+            let client = cnonce ?? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            fields.append("response=" + quoted(hash("\(first):\(challenge.nonce):\(counter):\(client):auth:\(second)")))
+            fields += ["qop=auth", "nc=" + counter, "cnonce=" + quoted(client)]
+        } else {
+            fields.append("response=" + quoted(hash("\(first):\(challenge.nonce):\(second)")))
+        }
+        if let opaque = challenge.opaque { fields.append("opaque=" + quoted(opaque)) }
+        return ("Digest " + fields.joined(separator: ", "), count)
+    }
+
+    /// The request target as it appears on the request line.
+    static func target(of url: URL) -> String {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return url.path }
+        let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
+        return parts.percentEncodedQuery.map { path + "?" + $0 } ?? path
     }
 }
 #endif
