@@ -349,8 +349,9 @@ enum CameraAuthChallengeDiagnostic {
 ///
 /// The camera accepts the first answer after a challenge and rejects later answers that start over with a
 /// fresh challenge. So the nonce of the first accepted challenge is kept and every later request is
-/// answered up front with the next count, the way browsers do. A rejected answer ends answering for the
-/// session, because the camera refuses all requests after a few wrong answers.
+/// answered up front with the next count, the way browsers do. A refused answer is repeated once with the
+/// next count, as Canon's own sample client does; two refusals in a row end answering for the session,
+/// because the camera refuses all requests after three.
 final class CameraDigestSession: @unchecked Sendable {
     struct Challenge: Equatable {
         var realm: String
@@ -369,8 +370,13 @@ final class CameraDigestSession: @unchecked Sendable {
 
     init(login: CameraDigestLogin) { self.login = login }
 
+    private var refusals = 0
+
     var rejected: Bool { lock.withLock { stopped } }
     func reject() { lock.withLock { stopped = true; challenge = nil } }
+    /// One refused answer. A second refusal in a row ends answering, below the camera's limit of three.
+    func refused() { lock.withLock { refusals += 1; if refusals >= 2 { stopped = true; challenge = nil } } }
+    func accepted() { lock.withLock { refusals = 0 } }
 
     /// The first Digest challenge this client can answer: MD5 or SHA-256, with `qop=auth` or none.
     static func challenge(in header: String) -> Challenge? {

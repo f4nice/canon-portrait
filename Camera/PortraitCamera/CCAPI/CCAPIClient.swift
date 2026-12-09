@@ -591,58 +591,65 @@ actor CCAPIClient {
 
     #if canImport(Security)
     /// Sends one request with the session's Digest answer. The first request takes the camera's challenge and
-    /// answers it once; later ones are answered up front from the same challenge. A refused answer is not retried.
+    /// answers it; later ones are answered up front from the same challenge. A refused answer is repeated once.
     private static func answered(_ original: URLRequest, session: URLSession) async throws -> (Data, URLResponse) {
         guard let delegate = session.delegate as? CCAPISessionDelegate, let digest = delegate.digest,
               let url = original.url, let method = original.httpMethod else {
             return try await session.data(for: original)
         }
         let target = CameraDigestSession.target(of: url)
-        func note(_ fields: [String: Any]) {
-            #if DEBUG
-            delegate.trace?.event("digest-answer", fields.merging(["path": url.path]) { old, _ in old })
-            #endif
-        }
         var request = original
-        let early = digest.authorization(method: method, target: target)
-        if let early { request.setValue(early.header, forHTTPHeaderField: "Authorization") }
+        var upFront = true
+        var answer = digest.authorization(method: method, target: target)
+        if let answer { request.setValue(answer.header, forHTTPHeaderField: "Authorization") }
         var result = try await session.data(for: request)
-        guard let http = result.1 as? HTTPURLResponse else { return result }
-        if let early {
-            var fields: [String: Any] = ["upFront": true, "count": early.count, "status": http.statusCode]
-            if http.statusCode == 401 {
-                // What the refusal says, without the values: a parsed challenge gives both facts, otherwise neither.
-                let offered = http.value(forHTTPHeaderField: "WWW-Authenticate").flatMap(CameraDigestSession.challenge(in:))
-                fields["challengeParsed"] = offered != nil
-                if let offered {
-                    fields["stale"] = offered.stale
-                    if let changed = digest.differs(from: offered) { fields["nonceChanged"] = changed }
+        // The first response, then at most one more per kind of 401: a challenge to adopt, and a refusal to repeat.
+        var adopted = false, repeated = false
+        while let http = result.1 as? HTTPURLResponse {
+            let offered = http.statusCode == 401
+                ? http.value(forHTTPHeaderField: "WWW-Authenticate").flatMap(CameraDigestSession.challenge(in:)) : nil
+            if let sent = answer {
+                #if DEBUG
+                var fields: [String: Any] = ["path": url.path, "upFront": upFront, "count": sent.count,
+                                             "status": http.statusCode, "repeated": repeated]
+                if http.statusCode == 401 {
+                    // What the refusal says, without the values: a parsed challenge gives both facts, otherwise neither.
+                    fields["challengeParsed"] = offered != nil
+                    if let offered {
+                        fields["stale"] = offered.stale
+                        if let changed = digest.differs(from: offered) { fields["nonceChanged"] = changed }
+                    }
+                }
+                // Every answer is counted in the tally; single events stop once the trace holds 96.
+                delegate.trace?.tally(path: url.path, status: http.statusCode, count: sent.count,
+                                      upFront: upFront, repeated: repeated)
+                delegate.trace?.event("digest-answer", fields)
+                #endif
+                if (200...299).contains(http.statusCode) {
+                    digest.accepted()
+                } else if http.statusCode == 403 {
+                    digest.reject()
+                } else if http.statusCode == 401, offered?.stale != true {
+                    digest.refused()
                 }
             }
-            note(fields)
-            if (200...299).contains(http.statusCode) { delegate.digestAnswered(path: url.path) }
+            guard http.statusCode == 401, !digest.rejected else { break }
+            if let offered, answer == nil || offered.stale, !adopted {
+                adopted = true
+                upFront = false
+                digest.adopt(offered)
+            } else if upFront, answer != nil, !repeated {
+                // Only an up-front answer is repeated. A refused answer to a fresh challenge means a wrong login.
+                repeated = true
+            } else {
+                break
+            }
+            answer = digest.authorization(method: method, target: target)
+            guard let next = answer else { break }
+            request.setValue(next.header, forHTTPHeaderField: "Authorization")
+            delegate.digestAnswered(path: url.path)
+            result = try await session.data(for: request)
         }
-        guard http.statusCode == 401, !digest.rejected,
-              let header = http.value(forHTTPHeaderField: "WWW-Authenticate"),
-              let challenge = CameraDigestSession.challenge(in: header) else {
-            if early != nil, http.statusCode == 401 || http.statusCode == 403 { digest.reject() }
-            return result
-        }
-        // An answer the camera refused is final unless the camera says only the nonce went stale.
-        guard early == nil || challenge.stale else {
-            digest.reject()
-            return result
-        }
-        let changed = digest.adopt(challenge)
-        guard let answer = digest.authorization(method: method, target: target) else { return result }
-        request.setValue(answer.header, forHTTPHeaderField: "Authorization")
-        delegate.digestAnswered(path: url.path)
-        result = try await session.data(for: request)
-        let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
-        var fields: [String: Any] = ["upFront": false, "count": answer.count, "status": status, "stale": challenge.stale]
-        if let changed { fields["nonceChanged"] = changed }
-        note(fields)
-        if status == 401 || status == 403 { digest.reject() }
         return result
     }
     #endif

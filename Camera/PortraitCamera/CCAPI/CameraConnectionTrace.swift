@@ -182,6 +182,32 @@ final class CameraConnectionTrace: @unchecked Sendable {
         }
     }
 
+    private var tallies = [String: [String: Int]]()
+    private var tallyWritten = Date.distantPast
+
+    /// Per-path totals of Digest answers for the whole session. Events stop at 96, these do not.
+    func tally(path: String, status: Int, count: Int, upFront: Bool, repeated: Bool) {
+        let key = path.range(of: "/contents/").map { String(path[..<$0.upperBound]) + "*" } ?? path
+        Self.writer.async { [self] in
+            guard Self.newest == id, tallies.count < 48 || tallies[key] != nil else { return }
+            var row = tallies[key] ?? [:]
+            row["answers", default: 0] += 1
+            row["status\(status)", default: 0] += 1
+            if !upFront { row["fromChallenge", default: 0] += 1 }
+            if repeated { row["repeated", default: 0] += 1 }
+            row["lastCount"] = count
+            tallies[key] = row
+            receipt["digestTally"] = tallies
+            receipt["digestTallyAt"] = Date().timeIntervalSince1970
+            // Refusals are written at once, successes at most once a second.
+            guard !(200...299).contains(status) || Date().timeIntervalSince(tallyWritten) >= 1 else { return }
+            tallyWritten = Date()
+            guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+                  let data = try? JSONSerialization.data(withJSONObject: receipt) else { return }
+            try? data.write(to: dir.appendingPathComponent("camera-discovery.json"), options: .atomic)
+        }
+    }
+
     func endDiscovery(_ fields: [String: Any]) {
         monitor.cancel()
         event("discovery-finished", fields, summary: fields.merging(["finished": Date().timeIntervalSince1970]) { _, new in new })
