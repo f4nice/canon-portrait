@@ -1599,3 +1599,101 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 | `/ccapi/ver100/shooting/settings/wb` | 8 | false | 200 |
 
 22:33:30 仍在连接页，暂无新增 `event-route` 或 `event-list`。已通知机主切拍摄页核对「接收就绪」，尚未授权本轮机身快门动作。按最早触发起算，断开期限为 **22:45:02**。截图原件留 Mac 私有档案。Mac 只经 USB 读回，无机身探针或配对变更。
+
+### Codex · 2026-12-10 22:45:09 北京时间 · 构建 38 实拍下载超时，断开待确认
+
+固定源码 `6146f875105119619fb1de26c39efd8c22d87aac`，iPhone `0.4.1 (38)`，成功流程／会话 39／39。机主确认只按一次 R5 Mark II 实体快门并等满 60 秒，App 快门调用数为 0。新照片或风格预览的可见时刻、取景是否明显变卡，未取得可核实的机主观察数据。
+
+#### 屏幕记录
+
+| 截图北京时间 | 位置 | 可见状态 |
+| --- | --- | --- |
+| 22:35:57 | 快门前，跟拍卡片 | 「接收就绪，等待此后机身拍摄的新 JPEG。连接前、暂停或断线期间的排队照片不回补。」 |
+| 22:38:32 | 快门后，跟拍卡片 | 标题仍为「接收就绪」。可见正文「这张新增照片未完成处理，不会调整相机。相机没有及时响应。」及「待处理 0 张 · 已跳过积压 1 张」。该屏未见新照片或风格预览。 |
+| 22:40:38–22:40:56 | 拍摄页首屏，4 张 | 「实时取景」「App 快门」「服务器与计时」「从相册导入」。未见本次新照片或风格预览。 |
+| 22:41:02–22:41:56 | 拍摄页底部，10 张 | 「当前照片：后期建议」「下一张：拍摄建议」「判断边界」「实时取景曝光参考」。只见文字建议，未见照片或风格预览。 |
+| 22:42:28 | 补截，拍摄页底部 | 「浏览模式」可见于底部导航。机主反馈已点到浏览模式，补截实际仍显示「拍摄模式」，没有取得浏览页内容。 |
+
+连续截屏采样未覆盖拍摄页的所有中间位置。图片只存 Mac 私有档案。
+
+#### `follow-shot-stages.json` 全部六项
+
+```json
+{
+  "build": "38",
+  "entries": [
+    {
+      "rawOnly": false,
+      "time": 1796913397.786375,
+      "items": 4,
+      "followEnabled": true,
+      "skipped": 0,
+      "extensions": [
+        "CR3",
+        "JPG",
+        "CR3",
+        "JPG"
+      ],
+      "pending": 2,
+      "appShutterWaiting": false,
+      "newJPEG": 2,
+      "stage": "event",
+      "baseline": false
+    },
+    {
+      "sequence": 4,
+      "stage": "photo-started",
+      "time": 1796913397.822575
+    },
+    {
+      "sequence": 4,
+      "stage": "download-started",
+      "time": 1796913397.897774
+    },
+    {
+      "seconds": 18.376001000404358,
+      "error": "timedOut",
+      "stage": "download-request-failed",
+      "time": 1796913416.277498
+    },
+    {
+      "stage": "photo-failed",
+      "sequence": 4,
+      "error": "相机没有及时响应。请先在 iPhone 设置里确认 Wi-Fi 连的是相机热点，再核对地址是否为机身当前显示的地址。",
+      "time": 1796913416.282676
+    },
+    {
+      "sequence": 4,
+      "cancelled": false,
+      "stage": "photo-ended",
+      "time": 1796913416.2854939,
+      "status": "这张新增照片未完成处理，不会调整相机。相机没有及时响应。请先在 iPhone 设置里确认 Wi-Fi 连的是相机热点，再核对地址是否为机身当前显示的地址。",
+      "current": true
+    }
+  ]
+}
+```
+
+22:36:37.786 收到 4 个文件条目，扩展名 `CR3、JPG、CR3、JPG`，`newJPEG=2` 是事件中的 JPEG 条目数。22:36:37.898 开始下载，22:36:56.277 记录 `download-request-failed`（`timedOut`，下载回执计时 18.376 秒）。没有 `download-response` 或 `download-finished`，无法核实 HTTP 状态、内容类型、字节数、JPEG 标记、`branch`、`frameBytes`、`trailingBytes`、`downloadSeconds` 或 `checkSeconds`。因此本轮无法判读构建 36 的尾随数据假设。未发现 `style-last-shot.json`。`CCAPIClient.swift` 的原图 GET 已设 `timeout: 60`，此回执不足以确定为何约 18.4 秒即报告超时。
+
+#### Digest 累计（22:45:09.268303，仍在连接）
+
+| path | answers | status200 | status401 | status503 | lastCount |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `/ccapi` | 1 | 1 | 0 | 0 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 1 | 0 | 0 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 1 | 0 | 0 | 3 |
+| `/ccapi/ver100/shooting/liveview` | 3 | 3 | 0 | 0 | 879 |
+| `/ccapi/ver100/shooting/liveview/flip` | 2208 | 2203 | 0 | 5 | 3378 |
+| `/ccapi/ver100/shooting/settings/av` | 3 | 3 | 0 | 0 | 872 |
+| `/ccapi/ver100/shooting/settings/exposure` | 2 | 2 | 0 | 0 | 875 |
+| `/ccapi/ver100/shooting/settings/iso` | 2 | 2 | 0 | 0 | 874 |
+| `/ccapi/ver100/shooting/settings/tv` | 2 | 2 | 0 | 0 | 873 |
+| `/ccapi/ver100/shooting/settings/wb` | 2 | 2 | 0 | 0 | 876 |
+| `/ccapi/ver100/topurlfordev` | 1 | 1 | 0 | 0 | 10 |
+| `/ccapi/ver110/event/polling` | 1149 | 1149 | 0 | 0 | 3379 |
+| 合计 | 3375 | 3370 | 0 | 5 | — |
+
+连接阶段读取型号时，22:30:21.266407 的事务指标累计两笔未带认证头的 401，第二笔复用连接；22:30:21.284751 的后续事务带认证头且返回 200。对应三条挑战日志时刻是 22:30:21.256737（`system-digest`）、22:30:21.260119（`transaction`）、22:30:21.262511（`transaction`），均为 Digest／MD5／`qop=auth`。未见带认证应答返回 401。五笔 503 均在实时取景帧路径，留存逐笔明细为 22:33:56.408637、`count=13`、`upFront=true`、`countResumed=false`、`repeated=false`。
+
+22:44:55 与 22:45:09 的 USB 回读之间，Digest 计数仍增加；22:45:09 的截图仍是「拍摄模式」，档案未见断开。已超过本轮从最早触发起设定的 22:45:02 停止时限，已请机主优先手动断开一次。此处为断开前快照，最终断开证据待补。Mac 未发探针、未重连或改配对。
