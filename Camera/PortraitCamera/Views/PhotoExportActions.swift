@@ -64,20 +64,31 @@ struct PhotoExportActions: View {
             .buttonStyle(StudioSecondaryButtonStyle()).accessibilityIdentifier("\(mode.rawValue).share")
     }
 
+    @MainActor private func makeSnapshot() throws -> PhotoExport {
+        switch mode {
+        case .shoot: return try model.studio.photoExport()
+        case .browse: return try model.browseExport()
+        }
+    }
+
     @MainActor private func start(save: Bool) {
         guard !busy, shareItem == nil else { return }
-        let snapshot: PhotoExport
-        do {
-            switch mode {
-            case .shoot: snapshot = try model.studio.photoExport()
-            case .browse: snapshot = try model.browseExport()
-            }
-        } catch { message = error.localizedDescription; return }
         busy = true
         message = nil
         operation = Task {
             defer { busy = false; operation = nil }
             do {
+                let snapshot: PhotoExport
+                do {
+                    snapshot = try makeSnapshot()
+                } catch PhotoExportError.originalPending {
+                    // A camera photo is shown from its reduced copy; the full-size file comes only now.
+                    message = "正在从相机下载原图，可能需要两三分钟，期间不接收新照片…"
+                    try await model.fetchOriginalForExport()
+                    try Task.checkCancellation()
+                    message = nil
+                    snapshot = try makeSnapshot()
+                }
                 if save {
                     let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
                     guard status == .authorized || status == .limited else { throw PhotoExportError.permission }

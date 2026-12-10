@@ -3,11 +3,13 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum PhotoExportError: LocalizedError {
-    case noSelection, invalidImage, wrongDimensions, permission, originalPending
+    case noSelection, invalidImage, wrongDimensions, permission, originalPending, cameraNeeded, cameraBusy
 
     var errorDescription: String? {
         switch self {
-        case .originalPending: return "原图还在从相机下载，下载完成后才能保存或分享全尺寸成片。"
+        case .originalPending: return "原图还在相机里，需要先下载。"
+        case .cameraNeeded: return "原图还在相机里。请保持相机 Wi-Fi 连接后再保存或分享。"
+        case .cameraBusy: return "正在处理另一张照片，请稍后再保存或分享。"
         case .noSelection: return "所选效果尚未就绪，请稍后再试。"
         case .invalidImage: return "无法读取照片尺寸或生成完整的成片。"
         case .wrongDimensions: return "导出尺寸与原图不符，请重试。"

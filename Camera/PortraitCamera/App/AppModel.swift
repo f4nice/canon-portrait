@@ -84,6 +84,8 @@ final class AppModel {
     private var originalData: Data?
     /// A camera photo is on screen from its reduced copy while the full-size file is still coming.
     private(set) var cameraOriginalPending = false
+    /// Where that full-size file is, until it has been fetched.
+    private var deferredOriginal: (locator: String, filename: String, source: String)?
     private var resultStats: LuminanceStats?
     private var previewStats: LuminanceStats?
     private(set) var resultIsCameraPhoto = false
@@ -857,7 +859,6 @@ final class AppModel {
         let adjustmentVersion = adjustmentRevision
         defer { photoWorkflow.finish() }
         let source = "相机新增照片 \(CCAPIParsing.filename(ticket.locator)) · #\(ticket.sequence)"
-        var previewShown = false
         do {
             await liveViewStopTask?.value
             let baseline = await client.currentSettings()
@@ -878,24 +879,12 @@ final class AppModel {
                 guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
             }
             if display != nil, latestPhotoSource == source {
-                // Stays set if the original never arrives, so a reduced copy is not saved as the full photo.
+                // The original takes minutes over the camera's own Wi-Fi and holds up every other request, so it
+                // stays on the card until the user saves or shares this photo.
                 cameraOriginalPending = true
-                previewShown = true
-                let shownStatus = followStatus
-                followStatus = shownStatus + " 正在下载原图，完成前不接收新照片。"
-                FollowShotReceipt.note("download-started", ["sequence": ticket.sequence])
-                let started = ContinuousClock.now
-                let jpeg = try await client.downloadOriginalJPEG(ticket.locator)
-                FollowShotReceipt.note("download-finished", ["sequence": ticket.sequence, "bytes": jpeg.count])
-                guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
-                // Same photo, full size: the previews on screen stay, only what save and share use changes.
-                let stillShown = latestPhotoSource == source
-                if stillShown { originalData = jpeg; cameraOriginalPending = false }
-                studio.attachOriginal(jpeg, filename: filename)
-                FollowShotReceipt.note("original-attached", [
-                    "sequence": ticket.sequence, "stillShown": stillShown,
-                    "seconds": ShotPreviewTiming.seconds(started, .now)])
-                followStatus = shownStatus + " 原图已下载。"
+                deferredOriginal = (ticket.locator, filename, source)
+                FollowShotReceipt.note("original-deferred", ["sequence": ticket.sequence])
+                followStatus += " 原图留在相机里，保存或分享时再下载。"
                 return
             }
             FollowShotReceipt.note("download-started", ["sequence": ticket.sequence])
@@ -907,15 +896,34 @@ final class AppModel {
         } catch {
             FollowShotReceipt.note("photo-failed", ["sequence": ticket.sequence, "error": message(from: error)])
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
-            if previewShown {
-                // The preview is already on screen; only the full-size file is missing.
-                followStatus = "已显示预览，但原图没有下载完，暂时不能保存全尺寸成片。" + message(from: error)
-                adjustmentLog.append("原图下载未完成：" + message(from: error))
-                return
-            }
             followStatus = "这张新增照片未完成处理，不会调整相机。" + message(from: error)
             adjustmentLog = [source, message(from: error)]
         }
+    }
+
+    /// Brings the full-size file for the camera photo on screen, when the user saves or shares it.
+    func fetchOriginalForExport() async throws {
+        guard let wanted = deferredOriginal else { throw PhotoExportError.noSelection }
+        guard isConnected, activeLink == .wifi, let client = photoSource else { throw PhotoExportError.cameraNeeded }
+        guard workerTask == nil, photoWorkflow.begin(.cameraPhoto) else { throw PhotoExportError.cameraBusy }
+        defer { photoWorkflow.finish(); startPhotoWorker() }
+        FollowShotReceipt.note("original-requested")
+        let started = ContinuousClock.now
+        let jpeg: Data
+        do {
+            jpeg = try await client.downloadOriginalJPEG(wanted.locator)
+        } catch {
+            FollowShotReceipt.note("original-failed", ["error": String(describing: error),
+                                                      "seconds": ShotPreviewTiming.seconds(started, .now)])
+            throw error
+        }
+        // Same photo, full size: the previews on screen stay, only what save and share use changes.
+        let stillShown = latestPhotoSource == wanted.source
+        if stillShown { originalData = jpeg; cameraOriginalPending = false }
+        studio.attachOriginal(jpeg, filename: wanted.filename)
+        if deferredOriginal?.locator == wanted.locator { deferredOriginal = nil }
+        FollowShotReceipt.note("original-attached", ["bytes": jpeg.count, "stillShown": stillShown,
+                                                    "seconds": ShotPreviewTiming.seconds(started, .now)])
     }
 
     /// Shows one camera photo, from its reduced copy or its original, and plans the next shot from it.

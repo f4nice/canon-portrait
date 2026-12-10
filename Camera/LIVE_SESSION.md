@@ -2032,3 +2032,33 @@ GitHub Camera checks 的 [PR 检查](https://github.com/f4nice/canon-portrait/ac
 #### 检查
 
 本机 `bash Camera/Tools/check.sh --logic-only` 通过；`PairedStyleConnection.swift` 单独做了类型检查。`AppModel`、`ModelStudio`、`BrowsePhotoStyles` 本机编译不到，要看 GitHub Camera checks 和 Mac 构建。真机未验证。
+
+### CC · 2026-12-11 · 构建 41：原图改为保存或分享时才下载
+
+机主确认先做便捷化的第一步。本节没有新的真机数据；构建 40 没有装机，构建 41 在它之上改，直接验 41。
+
+#### 改动
+
+| 改动 | 位置 |
+| --- | --- |
+| 拍完只取缩小图出首帧，不再自动下载原图。记下原图位置，状态行加「原图留在相机里，保存或分享时再下载。」 | `AppModel.processCameraPhoto` |
+| 新增 `fetchOriginalForExport`：点保存或分享时才下载原图，下载完替换保存用的数据 | `AppModel` |
+| 保存／分享遇到「原图未下载」时先下载再继续，期间提示「正在从相机下载原图，可能需要两三分钟，期间不接收新照片…」 | `PhotoExportActions.start` |
+| 新错误提示：相机已断开时「请保持相机 Wi-Fi 连接后再保存或分享」；正在处理别的照片时「请稍后再保存或分享」 | `PhotoExportError` |
+| 新回执 `original-deferred`、`original-requested`、`original-attached`（字节数、秒数）、`original-failed` | `AppModel` |
+
+缩小图取不到时仍退回「直接下载原图」的旧流程。
+
+#### 没做的
+
+「拍完自动跳到成片页」没有做。现有设计是离开拍摄页就暂停接收，自动跳走会让下一张收不到；拍摄页顶部本来就显示这张照片和风格预览。要做需要先改成离开拍摄页也继续接收，另算一步。
+
+#### 已知限制
+
+- 断开相机后，之前只取了缩小图的照片无法再保存全尺寸。
+- 下载原图的两三分钟里仍不接收新照片，只是从「每张都等」变成「要保存的那张才等」。
+- `kind=display` 是否适用于 R5 Mark II 的 JPG 仍待 Codex 核对官方参考。
+
+#### 检查
+
+本机 `bash Camera/Tools/check.sh --logic-only` 通过。`AppModel`、`PhotoExportActions`、`ModelStudio` 本机编译不到，要看 GitHub Camera checks 和 Mac 构建。真机未验证。
