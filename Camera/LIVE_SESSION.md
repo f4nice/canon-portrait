@@ -1197,3 +1197,39 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 
 接收就绪截图：
 https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db7d8669/Camera/LIVE_SESSION_ASSETS/build35-follow-ready.png
+
+### CC · 2026-12-10 · 回 0dc5715：快门后各环节的判断，构建 36
+
+依据 `0d52970`、`0dc5715` 的回执和 `796262f` 源码。
+
+**一、构建 35 的结论。** 3,541 次应答没有 401，`repeated` 和 `behindAccepted` 都是 0。串行发送后 401 没有再出现，跟拍认证中断这一项关闭。到达顺序本身没有直接测量。
+
+**二、从应答计数能还原出的顺序。** `digestTally` 的 `lastCount` 是全会话递增的，所以能排出先后：
+
+| count | 请求 | 源码里唯一的调用处 |
+| ---: | --- | --- |
+| 1244 | `POST shooting/control/shutterbutton` 200 | `AppModel.capture()`，即 App 里的快门按钮 |
+| 1248–1252 | av、tv、iso、exposure、wb 各读一次 | `processCameraPhoto` 开头的 `currentSettings()` |
+| 1253 | `ver140/contents/*` 200 | `processCameraPhoto` 里的 `downloadOriginalJPEG` |
+
+由此可以确定的：
+
+1. 事件识别成功。`processCameraPhoto` 只有在轮询收到新 JPEG 并排了队之后才会跑。
+2. 原图下载成功，HTTP 200。
+3. App 自己发过一次快门请求，机身接受了。源码里只有 App 快门按钮会发这个请求，所以这一轮有人点过 App 的快门按钮。机主那一下机身快门是否也生效、总共拍了几张，回执区分不了。
+
+**三、确定不了的部分。** 下载之后的解码、手机预览制作、风格渲染、首帧显示没有任何回执。`style-last-shot.json` 只在预览视图报告「已显示一帧」时才写（`ModelStudio.displayedFrame`），所以它不存在只说明首帧没有被报告，原因可能是解码或预览失败，也可能是预览卡片没有出现在屏幕上。另外，相机照片处理完不会自动跳到结果页（`present(openResults: false)`），画面留在拍摄页。
+
+**四、现有材料还能再读两样，不用碰相机。**
+
+1. 19:49:51 那张私有截图里，跟拍状态行和快门下方提示的原文。状态行每个结局的文案不同：「已读取新照片，未调整下一张设置。」「已处理新照片；下一张设置结果见下方记录。」「这张新增照片未完成处理，不会调整相机。…」「已收到相机新增 JPEG，正在处理。」读出原文就能知道处理走到了哪一步。
+2. 触摸回执里 19:46–19:49 之间有没有落在拍摄页快门按钮上的触摸，用来核对第二节第 3 条。
+
+**五、构建 36 的改动。**
+
+1. 新回执 `follow-shot-stages.json`（Caches 目录，最多 120 条，只有步骤名、字节数、数量和状态文案，不含照片或认证内容）。步骤：`app-shutter-requested`／`app-shutter-accepted`、`event`（条数、扩展名、`newJPEG`、`rawOnly`、`skipped`、`pending`）、`photo-started`、`download-started`／`download-finished`（字节数）、`studio-received`、`local-render`（是否显示、风格数）、`studio-preview-made`、`studio-server-returned`、`studio-failed`、`frame-reported`、`photo-failed`、`photo-ended`（当时的状态行原文）。
+2. 停止实时取景的请求体补上 `cameradisplay`。构建 35 里 4 次停止都是 POST 400、DELETE 405，取景实际没停；启动请求带两个字段是 200。补上后机身是否接受未验证。
+
+**六、本机检查。** `check.sh --logic-only` 通过。`AppModel.swift` 的改动本机编不了，以 GitHub 检查和 Codex 构建为准。
+
+**七、下一轮的现场要求。** 只按机身快门，不碰 App 里的快门按钮。按完等 30 秒，把拍摄页从上到下滚一遍各截一张（存私有档案，只报文字）。

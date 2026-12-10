@@ -2,6 +2,29 @@ import Foundation
 import Observation
 import UIKit
 
+/// The steps one camera photo goes through, from the event that announced it to the first preview frame.
+/// Written to `follow-shot-stages.json` in Caches: step names, sizes and status text only, no image data.
+enum FollowShotReceipt {
+    private static let lock = NSLock()
+    private static var entries: [[String: Any]] = []
+
+    static func note(_ stage: String, _ fields: [String: Any] = [:]) {
+        #if DEBUG
+        var entry = fields
+        entry["stage"] = stage
+        entry["time"] = Date().timeIntervalSince1970
+        let data: Data? = lock.withLock {
+            entries = Array((entries + [entry]).suffix(120))
+            return try? JSONSerialization.data(withJSONObject: [
+                "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+                "entries": entries])
+        }
+        guard let data, let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        try? data.write(to: cache.appendingPathComponent("follow-shot-stages.json"), options: .atomic)
+        #endif
+    }
+}
+
 struct ShotPreviewTiming {
     let id = UUID()
     let notice: ContinuousClock.Instant
@@ -152,6 +175,7 @@ final class ModelStudio {
         timing = shot
         busy = true
         message = "正在制作手机预览…"
+        FollowShotReceipt.note("studio-received", ["bytes": jpeg.count, "serverEnabled": serverProfile != nil])
         job = Task {
             defer { if timing?.id == shot.id { busy = false; job = nil } }
             do {
@@ -159,6 +183,7 @@ final class ModelStudio {
                 try Task.checkCancellation()
                 guard timing?.id == shot.id else { return }
                 guard let preview = UIImage(data: bytes) else { throw StyleServiceError.invalidResponse }
+                FollowShotReceipt.note("studio-preview-made", ["bytes": bytes.count])
                 receivedPhoto = ReceivedPhoto(original: jpeg, proxy: bytes, filename: filename, preset: goal.preset, instruction: instruction)
                 localPreview = preview
                 guard let profile = serverProfile else { message = nil; return }
@@ -182,6 +207,7 @@ final class ModelStudio {
                 guard timing?.id == shot.id else { return }
                 timing?.returned = .now
                 let previews = try response.decodedPreviews()
+                FollowShotReceipt.note("studio-server-returned", ["previews": previews.count])
                 results = response.results
                 images = previews
                 if !hasExplicitSelection {
@@ -190,6 +216,8 @@ final class ModelStudio {
                 let count = results.filter { $0.status == "ready" }.count
                 message = "本张照片 · \(count)/3 个引擎完成"
             } catch {
+                FollowShotReceipt.note("studio-failed", ["error": String(describing: type(of: error)),
+                                                         "cancelled": Task.isCancelled, "current": timing?.id == shot.id])
                 if timing?.id == shot.id && !Task.isCancelled {
                     message = "服务器预览未完成：\(error.localizedDescription)"
                 }
@@ -198,6 +226,7 @@ final class ModelStudio {
     }
 
     func displayedFrame(id: UUID, server: Bool, at tick: ContinuousClock.Instant) {
+        FollowShotReceipt.note("frame-reported", ["server": server, "current": timing?.id == id])
         guard timing?.id == id else { return }
         if server {
             guard selectedEngine != nil, timing?.serverFrame == nil else { return }

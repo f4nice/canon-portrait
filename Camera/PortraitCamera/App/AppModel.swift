@@ -471,7 +471,9 @@ final class AppModel {
                 self.startLiveViewIfPossible()
             }
             // No pre-shot adjustment and no second poller inside captureJPEG().
+            FollowShotReceipt.note("app-shutter-requested")
             try await client.triggerShutter()
+            FollowShotReceipt.note("app-shutter-accepted")
             guard accepts(epoch) else { return }
             if appCaptureToken == token {
                 shootMessage = "快门请求已接受，等待相机新增照片。机身与 App 同时拍摄时不推断照片归属。"
@@ -740,6 +742,13 @@ final class AppModel {
             }
         }
         syncFollowCounts()
+        if !locators.isEmpty {
+            FollowShotReceipt.note("event", [
+                "items": locators.count, "extensions": locators.map { ($0 as NSString).pathExtension.uppercased() },
+                "baseline": baseline, "newJPEG": update.newJPEGCount, "rawOnly": update.rawOnly,
+                "skipped": update.skippedCount, "pending": followState.pendingCount,
+                "followEnabled": followEnabled, "appShutterWaiting": appCaptureToken != nil])
+        }
         if followState.pauseReason != nil {
             eventReady = false
             workerTask?.cancel()
@@ -823,7 +832,15 @@ final class AppModel {
     }
 
     private func processCameraPhoto(_ ticket: FollowPhotoTicket, using client: any CameraPhotoSource, epoch: UUID) async {
-        guard current(ticket, epoch: epoch), photoWorkflow.begin(.cameraPhoto) else { return }
+        guard current(ticket, epoch: epoch), photoWorkflow.begin(.cameraPhoto) else {
+            FollowShotReceipt.note("photo-skipped", ["sequence": ticket.sequence, "current": current(ticket, epoch: epoch)])
+            return
+        }
+        FollowShotReceipt.note("photo-started", ["sequence": ticket.sequence])
+        // Whatever way this photo's handling ends, the status line the user sees is kept with it.
+        defer { FollowShotReceipt.note("photo-ended", ["sequence": ticket.sequence, "status": followStatus,
+                                                       "current": current(ticket, epoch: epoch),
+                                                       "cancelled": Task.isCancelled]) }
         stopLiveView()
         let adjustmentVersion = adjustmentRevision
         defer { photoWorkflow.finish() }
@@ -832,7 +849,9 @@ final class AppModel {
             await liveViewStopTask?.value
             let baseline = await client.currentSettings()
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            FollowShotReceipt.note("download-started", ["sequence": ticket.sequence])
             let jpeg = try await client.downloadOriginalJPEG(ticket.locator)
+            FollowShotReceipt.note("download-finished", ["sequence": ticket.sequence, "bytes": jpeg.count])
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
             let downloaded = ContinuousClock.now
             let tap = timedAppShot.flatMap { $0.sequence == ticket.sequence && $0.tap <= ticket.notice ? $0.tap : nil }
@@ -843,6 +862,8 @@ final class AppModel {
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
             let shown = await present(data: jpeg, note: "已自动读取相机新增原片；后续设置调整只作用于下一张。", source: source, openResults: false, preparedStats: stats,
                 valid: { self.current(ticket, epoch: epoch) && !Task.isCancelled })
+            FollowShotReceipt.note("local-render", ["sequence": ticket.sequence, "shown": shown,
+                                                    "styles": styledImages.count, "message": resultMessage ?? ""])
             guard shown, current(ticket, epoch: epoch), !Task.isCancelled else { return }
             adjustmentLog = [source]
             if isTimingTarget {
@@ -861,6 +882,7 @@ final class AppModel {
                                  baseline: baseline, metadata: metadata, suggestion: suggestion)
             if current(ticket, epoch: epoch) { followStatus = "已处理新照片；下一张设置结果见下方记录。" }
         } catch {
+            FollowShotReceipt.note("photo-failed", ["sequence": ticket.sequence, "error": message(from: error)])
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
             followStatus = "这张新增照片未完成处理，不会调整相机。" + message(from: error)
             adjustmentLog = [source, message(from: error)]

@@ -227,7 +227,9 @@ actor CCAPIClient {
     }
 
     func stopLiveView() async {
-        guard let body = try? JSONSerialization.data(withJSONObject: ["liveviewsize": "off"]) else { return }
+        // The camera answers 400 to a body with the size alone; the start request sends both fields.
+        guard let body = try? JSONSerialization.data(withJSONObject: ["liveviewsize": "off", "cameradisplay": "on"])
+        else { return }
         let ordered = preferredVersions(startingWith: liveViewVersion)
         for version in ordered {
             let path = "/ccapi/\(version)/shooting/liveview"
