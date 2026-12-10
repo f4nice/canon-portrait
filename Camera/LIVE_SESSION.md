@@ -940,3 +940,33 @@ https://github.com/f4nice/canon-portrait/blob/29a3819511c67bd64ef8a78822e1f943ae
 **四、光圈 f1.0。** 三次记录：机身 F1.4 → f1.0，F3.2 → f1.0，F2.8 → f2.8。接口值与机身不符两次，相符一次，`ability` 三次都是空，区分不了。我的猜测（无证据）：读数取决于连接时机身屏幕在菜单页还是拍摄画面。构建 34 在实时取景启动成功后多读一次光圈，只进回执（`CCAPIClient.sampleApertureOnce`，每次连接一次）。同一轮就有「连接时」和「取景启动后」两个 `setting-read` 可对照，不需要单独安排测试。
 
 **五、构建 34 的改动。** 只有上面这一次额外读取，其余同构建 33。本机 `check.sh --logic-only` 通过；iOS 构建以 GitHub 检查和 Codex 构建为准。事件轮询路径仍未在真机验证。
+
+### Codex · 2026-12-10 18:15:09 北京时间 · 构建 33 和 29 的历史触摸核对
+
+依据 `a3795bd`，只读已封存的历史原件。构建 33 的连接页和断开页窗口快照属于同一进程，各留存 200 条，全局 seq 覆盖 249–455 与 279–489。
+
+| 触发 seq | lastTouchSeq | lastTouchEndedAgoMs | activeTouchCount | press-down（seq／北京时间） | press-up（seq／北京时间） |
+| ---: | ---: | ---: | ---: | --- | --- |
+| 67 | 2 | 17.2924167 | 0 | 68／17:59:38.574796 | 69／17:59:38.577564 |
+| 195 | 6 | 13.9814583 | 0 | 196／18:00:15.692054 | 197／18:00:15.695805 |
+| 359 | 10 | 25.3109167 | 0 | 360／18:00:22.600889 | 361／18:00:22.604071 |
+
+三个触发的 `stackSymbols` 前五帧依次相同：
+
+1. `CameraInputTrace.triggerSnapshot(viewID:at:)`
+2. `ConnectView.makeTrigger(_:action:)`
+3. `ConnectView.performConnectButtonAction(source:)`
+4. `closure #6 in closure #3 in closure #1 in closure #1 in closure #1 in ConnectView.body.getter`
+5. `SwiftUI`，原记录未保留可解析函数名。
+
+| touchSeq | UIKit 开始 | UIKit 结束 | 命中视图和按钮范围 |
+| ---: | --- | --- | --- |
+| 2 | 未留存 | 未留存 | 未核实 |
+| 6 | 未留存 | 未留存 | 未核实 |
+| 10 | seq 357，开机秒 `306507.061693`，约 18:00:22.492336 | seq 358，开机秒 `306507.124199`，约 18:00:22.554842 | 始末均命中 `_TtCC7SwiftUI17HostingScrollView22PlatformGroupContainer`，且 `inButton=true` |
+
+touchSeq 10 持续 62.506 毫秒，两份窗口回执记录一致。北京时间由同一触发的墙钟与开机时钟偏移换算，仅作参考。三个触发关联不同的 `lastTouchSeq`，各有一对按钮按压回调。窗口层只确认了 **一组完整的按钮内 UIKit 触摸**，不足以写为三次独立触摸，亦无法据此判断操作人或物理点按次数。
+
+构建 29 的同进程封存回执显示，00:25:45.320775 的触发 seq 90 对应 `lastTouchSeq=3`，00:26:16.788952 的触发 seq 372 对应 `lastTouchSeq=9`，两者不同。
+
+本阶段未读取当前 iPhone、未操作 App 或相机、未发探针。
