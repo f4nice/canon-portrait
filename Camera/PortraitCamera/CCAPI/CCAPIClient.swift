@@ -666,6 +666,10 @@ actor CCAPIClient {
             return try await session.data(for: original)
         }
         let target = CameraDigestSession.target(of: url)
+        // Polling and live view run side by side. Sent together, a later count can reach the camera before an
+        // earlier one, and the camera refuses the earlier one; one request at a time keeps the counts in order.
+        await digest.gate.enter()
+        defer { digest.gate.leave() }
         var request = original
         var upFront = true
         var answer = digest.authorization(method: method, target: target)
@@ -684,6 +688,7 @@ actor CCAPIClient {
                 if http.statusCode == 401 {
                     // What the refusal says, without the values: a parsed challenge gives both facts, otherwise neither.
                     fields["challengeParsed"] = offered != nil
+                    fields["behindAccepted"] = digest.behindAccepted(sent.count)
                     if let offered {
                         fields["stale"] = offered.stale
                         if let changed = digest.differs(from: offered) { fields["nonceChanged"] = changed }
@@ -691,11 +696,12 @@ actor CCAPIClient {
                 }
                 // Every answer is counted in the tally; single events stop once the trace holds 96.
                 delegate.trace?.tally(path: url.path, status: http.statusCode, count: sent.count,
-                                      upFront: upFront, repeated: repeated)
+                                      upFront: upFront, repeated: repeated,
+                                      behind: http.statusCode == 401 && digest.behindAccepted(sent.count))
                 delegate.trace?.event("digest-answer", fields)
                 #endif
                 if (200...299).contains(http.statusCode) {
-                    digest.accepted()
+                    digest.accepted(count: sent.count)
                 } else if http.statusCode == 403 {
                     digest.reject()
                 } else if http.statusCode == 401, offered?.stale != true {

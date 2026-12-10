@@ -194,7 +194,7 @@ final class CameraConnectionTrace: @unchecked Sendable {
     private var tallyWritten = Date.distantPast
 
     /// Per-path totals of Digest answers for the whole session. Events stop at 96, these do not.
-    func tally(path: String, status: Int, count: Int, upFront: Bool, repeated: Bool) {
+    func tally(path: String, status: Int, count: Int, upFront: Bool, repeated: Bool, behind: Bool = false) {
         let key = path.range(of: "/contents/").map { String(path[..<$0.upperBound]) + "*" } ?? path
         Self.writer.async { [self] in
             guard Self.newest == id, tallies.count < 48 || tallies[key] != nil else { return }
@@ -203,6 +203,7 @@ final class CameraConnectionTrace: @unchecked Sendable {
             row["status\(status)", default: 0] += 1
             if !upFront { row["fromChallenge", default: 0] += 1 }
             if repeated { row["repeated", default: 0] += 1 }
+            if behind { row["behindAccepted", default: 0] += 1 }
             row["lastCount"] = count
             tallies[key] = row
             receipt["digestTally"] = tallies

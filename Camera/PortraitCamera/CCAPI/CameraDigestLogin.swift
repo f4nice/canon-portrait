@@ -394,7 +394,12 @@ final class CameraDigestSession: @unchecked Sendable {
     func reject() { lock.withLock { stopped = true; challenge = nil } }
     /// One refused answer. A second refusal in a row ends answering, below the camera's limit of three.
     func refused() { lock.withLock { refusals += 1; if refusals >= 2 { stopped = true; challenge = nil } } }
-    func accepted() { lock.withLock { refusals = 0 } }
+    func accepted(count: Int = 0) { lock.withLock { refusals = 0; newestAccepted = max(newestAccepted, count) } }
+    /// Whether the camera has already accepted a later count than this one: the sign of answers arriving out of order.
+    func behindAccepted(_ count: Int) -> Bool { lock.withLock { count < newestAccepted } }
+    private var newestAccepted = 0
+    /// Requests carrying this session's answers go out one at a time, so their counts reach the camera in order.
+    let gate = CameraRequestGate()
 
     /// The first Digest challenge this client can answer: MD5 or SHA-256, with `qop=auth` or none.
     static func challenge(in header: String) -> Challenge? {
@@ -473,3 +478,29 @@ final class CameraDigestSession: @unchecked Sendable {
     }
 }
 #endif
+
+/// A first-come, first-served gate for async callers. `leave()` hands the gate straight to the longest waiter.
+final class CameraRequestGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func enter() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let free: Bool = lock.withLock {
+                if held { waiters.append(continuation); return false }
+                held = true
+                return true
+            }
+            if free { continuation.resume() }
+        }
+    }
+
+    func leave() {
+        let next: CheckedContinuation<Void, Never>? = lock.withLock {
+            if waiters.isEmpty { held = false; return nil }
+            return waiters.removeFirst()
+        }
+        next?.resume()
+    }
+}

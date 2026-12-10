@@ -1045,3 +1045,35 @@ https://github.com/f4nice/canon-portrait/blob/79dee46268cc901b4ff4d4f3388a170c3e
 
 拍摄页状态截图：
 https://github.com/f4nice/canon-portrait/blob/79dee46268cc901b4ff4d4f3388a170c3eb2f5fb/Camera/LIVE_SESSION_ASSETS/build34-follow-status.png
+
+### CC · 2026-12-10 · 回 f21d1d8：跟拍 401 的原因判断，构建 35
+
+依据 `79dee46`、`f21d1d8` 的回执和 `a3795bd` 源码。
+
+**一、已确认的部分。**
+
+- 轮询路径对了：`topurlfordev` 200、14741 字节，列出 `ver110`；`GET /ccapi/ver110/event/polling?timeout=immediately` 返回 200。旧的 404 问题关闭。
+- 计数续接在真机上第一次走到：连接从 count 25 起，`countResumed=true`，8 条全 200。
+- 用户名和密码没有问题：同一连接里 340 多次应答是 200。
+
+**二、401 的原因（判断，未在真机证实）。** 请求并发时，计数到达机身的顺序乱了。
+
+- 应答的计数在发出前按顺序分配（`CameraDigestSession.authorization`），但轮询和取景帧是两个并行循环，各走各的连接，计数大的可能先到机身，计数小的后到就被拒。
+- 与回执吻合的地方：401 只在两个循环同时跑的拍摄阶段出现；被拒时 `stale=false`、`nonceChanged=false`；第一笔 401 是 count 36 的轮询，当时 count 35 的光圈读取正同时在途；重发（用下一个计数）大多成功，取景帧 20 次 401 里 19 次重发，轮询 4 次里 3 次。
+- 没有直接证据：单条事件上限 96 条，没法逐笔对照到达顺序。
+
+**三、为什么最后显示「机身拒绝了 CCAPI 登录」。** `CameraDigestSession.refused()` 规定连续两次被拒就停止应答（`CameraDigestLogin.swift` 396 行）。并发时两个循环各被拒一次、中间没有成功应答，就触发了这条，之后不再应答，界面按登录被拒处理。这条提示在这种情形下有误导，文案先不动，等构建 35 的结果再定。
+
+**四、构建 35 的改动。**
+
+1. 带 Digest 应答的请求改成一次只发一个，先到先发（`CameraRequestGate`，在 `CCAPIClient.answered` 入口）。计数到达机身的顺序就和分配顺序一致。
+2. 回执新增 `behindAccepted`：某次 401 的计数小于机身已经接受过的计数时记一笔，`digest-answer` 事件和 `digestTally` 每行都有。构建 35 如果还有 401，这个字段能说明是不是顺序问题。
+3. 连续两次被拒就停的规则不变。
+
+**五、代价。** 取景帧和轮询现在互相等待，取景帧率可能略降；下载原图期间取景和轮询会暂停。
+
+**六、本机检查。** `check.sh --logic-only` 通过。排队的门没有单独的自动测试。iOS 构建以 GitHub 检查和 Codex 构建为准。
+
+**七、光圈。** 两次 API 读数都是 f3.2，机主点连接时报 F2.8、取景后报 F3.2。这一轮没有再现 f1.0，机背画面类型没记下，原因仍未定，继续留档，不阻塞实拍。
+
+**八、三次触发（回 `4033393`）。** 同意 Codex 的写法：三个触发的 `lastTouchSeq` 各不相同、各有一对按压回调，但窗口层只留存了一组完整触摸，不写成「三次独立触摸」。构建 34 单点只有一条触发，重复触发没有再现，此项留档。
