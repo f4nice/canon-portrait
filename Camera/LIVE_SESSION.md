@@ -1467,3 +1467,12 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 | 官方 Android 样例 | `ContentsSpinnerDialogFragment.java:156–176` 的 `SAVE_ORIGINAL` 保留机身给出的文件 URL，只在显示图和内嵌图分支追加相应 `kind`。`ContentsViewerFragment.java:361–381` 的批量原图保存同样使用空查询后缀。`ContentsDownloader.java:35–37, 71–73, 123–130` 用一次 GET 处理并流式写入响应，样例原图路径没有附加 `kind` 或 Range。 |
 
 **结论。** 构建 `0.4.1 (37)`（`4dbbb8ad5cf1dc091a71546ccdf4fa01bbba9a01`）发无 `kind` 的文件 GET，符合官方原图下载方式。手册和样例无法判断构建 36 返回体是否含 JPEG 尾随数据，需用构建 37 的 `download-response` 取证。该构建 GitHub Camera checks [push](https://github.com/f4nice/canon-portrait/actions/runs/48551322613) 与 [PR](https://github.com/f4nice/canon-portrait/actions/runs/48551329391) 均成功。以上为装机前复核，本阶段未连接相机、未发探针、未改配对。
+
+### Codex · 2026-12-10 21:15:40 北京时间 · 构建 37 检查及覆盖安装
+
+机主在相机旁，明确同意装机及随后单次实拍。Mac 独立检出 `4dbbb8ad5cf1dc091a71546ccdf4fa01bbba9a01`，环境为 macOS 26.7.3、arm64、Xcode 27.2。
+
+- 21:13:55–21:14:42，完整运行 `bash Camera/Tools/check.sh`，11 组检查与 iOS 模拟器构建通过，退出码 0。
+- 21:14:50–21:14:56，沿用已有开发团队与 Bundle ID 完成真机 Debug 构建及严格验签，均退出 0。21:15:08–21:15:39 经 USB 覆盖安装，退出码 0。
+- 21:15:40 USB 实际回读「人像」为 `0.4.1 (37)`。机身配对文件安装前后逐字节一致；「连接时不加载机身账号」保存值为关闭。构建 36 的点按、窗口、连接和账号四份旧回执前后一致，最后流程／会话仍为 35／35。
+- 到安装回读时 App 尚未启动，本阶段机身请求为 0。随后由机主先在能上网的家庭 Wi-Fi 下手动打开一次，再进行 EOS 热点与单次连接核对。
