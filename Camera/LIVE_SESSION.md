@@ -874,3 +874,36 @@ https://github.com/f4nice/canon-portrait/blob/c38d3319e1dd29a934218a7b678aa44238
 - 11:55:43–11:56:29，Mac 独立检出运行 `bash Camera/Tools/check.sh`，11 组检查与 iOS 模拟器无签名构建全部通过，退出码 0。环境为 macOS 26.7.3、arm64、Xcode 27.2（27B52）。
 - 11:56:45–11:56:52，沿用原签名和 Bundle ID 完成 Debug 真机构建，构建与签名校验退出码 0。11:56:57–11:56:59 USB 覆盖安装成功，从 31 直接升级至 `0.4.1 (33)`，配对文件逐字节一致，保存的「跳过机身账号」为关闭。
 - 封存构建 31 的原证据，安装前后四份现有回执逐字节一致。最后一次连接为流程／会话 29／29、连接触发 seq 81。安装后 iPhone 锁屏，尚未启动「人像」，尚未操作相机、未发探针。
+
+### Codex · 2026-12-10 18:01:16 北京时间 · 构建 33 单次验收停在连接阶段
+
+构建 `0.4.1 (33)`，固定源码 `af4abd57bb33e9273bbdafaee5bb3d232fa77a1d`。机主在场同意单次验收，并确认 iPhone 蓝勾在机身 EOS 热点、地址非 169.254、机背 CCAPI 地址与配对一致。17:58:18 的 USB 基线还停在构建 31 的流程／会话 29／29。机主回报单点；点按回执实际新增三个主按钮连接触发、两个流程。仅记录 App 证据，不能由此判定机主实际点了几次。
+
+| 北京时间 | 触发 seq／lastTouchSeq | App 结果 |
+| --- | --- | --- |
+| 17:59:38.570969 | 67／2 | 流程／会话 30／30；18:00:13.280256 进入 `failed`。 |
+| 18:00:15.685746 | 195／6 | 被 `afterFailure` 保护忽略，未创建会话。 |
+| 18:00:22.594504 | 359／10 | 流程／会话 31／31；18:00:22.783009 进入 `connected`。 |
+
+**流程 30（仍保存在 `camera-discovery.1.json`）。** 首请求是 `GET /ccapi/ver100/deviceinformation`，18:00:13.246 报 `NSURLErrorDomain -1001`，无 HTTP 响应，`connectStart`、`tlsStart`、`requestStart`、`responseStart` 均为 false。开始时有 IPv4，`selfAssigned=false`、`cameraOnLink=true`，路径 `satisfied` 且 Wi-Fi 可用。超时附近读不到 IPv4，随后路径报 `wifi=false`、`unsatisfiedReason=notAvailable`、`localNetworkDenied=false`，TCP 诊断 `waiting`。18:00:16.891 已经发起的 TCP 诊断转为 `ready`，Wi-Fi 路径恢复 `satisfied`，此时失败流程已结束。回执无法确定 Wi-Fi 中断原因。
+
+**流程 31。** 18:01:16 的 USB 截图显示「设备状态」和「断开相机」。设备信息与光圈接口均 HTTP 200。App 显示 `Canon EOS R5m2`、`f1.0`，光圈接口原值也是 `f1.0`（29 字节、`abilityCount=0`）。机主报机身 Av／F3.2，读数不一致，按要求留档。
+
+- `discovery-versions`：`/ccapi` 返回 200、27 字节，`topLevelKeys=["value"]`。原件 `shortBody` 为 `{"value":"No list of APIs"}`，已核对不含敏感信息。
+- `event-list`、`event-route`：未进入这两个检测步骤。本次不继续切拍摄页，未产生跟拍状态行截图，未按快门，没有照片、风格预览或耗时。
+- 流程 31 连接阶段 `digestTally` 全表如下，首条来自挑战。无非 200 的 Digest 应答，所有已记录的 `repeated` 和 `countResumed` 均为 false。
+
+| path | answers | status200 | fromChallenge | lastCount | upFront | repeated | countResumed |
+| --- | ---: | ---: | --- | ---: | --- | --- | --- |
+| `/ccapi/ver100/deviceinformation` | 1 | 1 | 1 | 1 | false | false | false |
+| `/ccapi` | 1 | 1 | 未记录 | 2 | true | false | false |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 1 | 未记录 | 3 | true | false | false |
+| `/ccapi/ver100/shooting/settings/av` | 1 | 1 | 未记录 | 4 | true | false | false |
+| `/ccapi/ver100/shooting/settings/tv` | 1 | 1 | 未记录 | 5 | true | false | false |
+| `/ccapi/ver100/shooting/settings/iso` | 1 | 1 | 未记录 | 6 | true | false | false |
+| `/ccapi/ver100/shooting/settings/exposure` | 1 | 1 | 未记录 | 7 | true | false | false |
+| `/ccapi/ver100/shooting/settings/wb` | 1 | 1 | 未记录 | 8 | true | false | false |
+
+**断开已确认。** 18:03:44.880861 主按钮触发 seq 485（lastTouchSeq 13），18:03:44.886940 记录断开 seq 486。18:04:10 USB 截图显示按钮恢复「连接相机」。流程／会话仍为 31／31，新增连接触发 0；断开前后的 `camera-discovery.json` 逐字节一致，仍是 8 条 Digest 应答。最终回读 `event-list` 和 `event-route` 均为 0 条，18:04:50 确认 `style-last-shot.json` 不存在。
+
+Mac 保持家庭 Wi-Fi；未上 EOS 热点、未发 Mac 探针、未改配对。首次流程已失败且实际档案出现第二个流程，按「只做一轮，失败不重试」停止跟拍和实拍，本轮不能作为受控单次连接通过。
