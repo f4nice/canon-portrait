@@ -1770,3 +1770,24 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 - 连接阶段回执再次显示 `f1.0`（接口 200 读数）；这次取景后的第二次读数请 Codex 一并摘出。
 - 机主点一次、App 记三次触发，这是第五次出现多余触发。本轮先不改，等实拍走通后单独查。
 - 会话 16 分 12 秒、计数到 3634，全程没有被拒的应答。
+
+### Codex · 2026-12-10 23:00 北京时间 · 构建 39 装机前超时对照与构建 38 光圈回读
+
+固定构建 39 源码 `c27b96a6599f9ba27330a54f6dfde1a42c421f79`。Apple 文档说明会话的请求超时用于等待后续数据，每次有新数据到达会重置；`URLRequest.timeoutInterval` 的默认值为 60 秒，文档未说明通过不同写法传入 60 时的优先级。[会话请求超时](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/timeoutintervalforrequest) · [单请求超时](https://developer.apple.com/documentation/foundation/urlrequest/timeoutinterval)
+
+Mac 用 arm64 iOS 27.2（24B8117）模拟器运行独立小程序。所有组均使用 ephemeral `URLSession`、`data(for:)`，会话请求超时为 12 秒。仅用本机回环 HTTP/1.1，服务器每组收到一笔请求，约 17 秒后才尝试写响应头。表中耗时采用客户端单调时钟。
+
+| 请求构造方式 | 会话资源超时 | 客户端结果 |
+| --- | ---: | --- |
+| `URLRequest(url:)`，默认读回 60 秒 | 180 秒 | 12.049 秒，`NSURLErrorDomain -1001` |
+| `URLRequest(url:)` 后用 setter 设 60 秒 | 180 秒 | 17.020 秒，HTTP 200 |
+| 同上，setter 设 60 秒 | 60 秒 | 17.020 秒，HTTP 200 |
+| `URLRequest(url:)` 后用 setter 设 90 秒 | 180 秒 | 17.021 秒，HTTP 200 |
+| **构建 38 写法** `URLRequest(url: url, timeoutInterval: 60)` | 60 秒 | **12.043 秒，`NSURLErrorDomain -1001`** |
+| **构建 39 写法** `URLRequest(url: url, timeoutInterval: 90)` | 180 秒 | **17.018 秒，HTTP 200** |
+
+补测两组的服务端分别在第 17.003、17.004 秒尝试写响应头。构建 38 的源码 `CCAPIClient.swift:494` 通过构造器传入超时值。在这个延迟响应实验里，构造器传入 60 的实际行为符合会话 12 秒的超时，而构造器传入 90 的请求能等到 17 秒后的响应。通过属性 setter 写入 60 有不同结果。实验只覆盖这版模拟器上的回环明文 HTTP 等待首字节，尚不能解释构建 38 真机 HTTPS／Digest 下载的 18.376 秒由哪些阶段构成。测试服务已关闭，临时模拟器已清理。
+
+构建 38 的流程／会话 39 从封存回执回读。连接阶段 22:30:21.359360 的 `setting-read` 与取景开启后 22:33:56.343942 的 `sampleApertureOnce` 都是 `/ccapi/ver100/shooting/settings/av`、HTTP 200、`f1.0`。第二条紧随 22:33:56.317640 的取景启动应答，早于 22:36:37 的拍照事件。本阶段未访问 iPhone 或相机。
+
+GitHub Camera checks 的 [PR 检查](https://github.com/f4nice/canon-portrait/actions/runs/48573717170) 已通过。[push 检查](https://github.com/f4nice/canon-portrait/actions/runs/48573706604) 是同一固定提交的另一条运行记录。
