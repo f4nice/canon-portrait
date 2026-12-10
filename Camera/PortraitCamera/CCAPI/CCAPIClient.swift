@@ -438,12 +438,31 @@ actor CCAPIClient {
     }
 
     private func downloadJPEG(_ locator: String) async throws -> Data {
-        guard CCAPIParsing.isJPEGLocator(locator) else { throw CCAPIError.noJPEG }
-        let direct = try await send(path: locator, method: "GET", body: nil, timeout: 30).data
-        guard let original = CCAPIParsing.originalJPEG(in: direct, maxBytes: 128 * 1024 * 1024) else {
+        guard CCAPIParsing.isJPEGLocator(locator) else {
+            FollowShotReceipt.note("download-refused", ["branch": "not-jpeg-name"])
             throw CCAPIError.noJPEG
         }
-        return original
+        let started = Date()
+        let result: HTTPResult
+        do {
+            result = try await send(path: locator, method: "GET", body: nil, timeout: 60)
+        } catch {
+            FollowShotReceipt.note("download-request-failed", [
+                "error": String(describing: error), "seconds": Date().timeIntervalSince(started)])
+            throw error
+        }
+        let received = Date()
+        let check = CCAPIParsing.checkOriginalJPEG(result.data, maxBytes: 128 * 1024 * 1024)
+        // Sizes, type and the file's first and last marker bytes: enough to tell another format, a cut-off
+        // body and a refused original apart, without keeping any of the picture.
+        FollowShotReceipt.note("download-response", [
+            "status": result.status, "contentType": result.contentType ?? "", "contentLength": result.contentLength,
+            "bytes": result.data.count, "firstBytes": result.data.prefix(4).map { String(format: "%02X", $0) }.joined(),
+            "lastBytes": result.data.suffix(2).map { String(format: "%02X", $0) }.joined(),
+            "branch": check.branch, "frameBytes": check.frameBytes, "trailingBytes": check.trailingBytes,
+            "downloadSeconds": received.timeIntervalSince(started), "checkSeconds": Date().timeIntervalSince(received)])
+        guard check.accepted else { throw CCAPIError.noJPEG }
+        return result.data
     }
 
     private func newest(_ locators: [String]) -> String? {
@@ -460,6 +479,8 @@ actor CCAPIClient {
     private struct HTTPResult {
         var status: Int
         var data: Data
+        var contentType: String?
+        var contentLength: Int64 = -1
     }
 
     private func send(
@@ -495,7 +516,9 @@ actor CCAPIClient {
         guard (200...299).contains(http.statusCode) else {
             throw CCAPIError.requestFailed(status: http.statusCode, message: CCAPIParsing.message(in: data))
         }
-        return HTTPResult(status: http.statusCode, data: data)
+        return HTTPResult(status: http.statusCode, data: data,
+                          contentType: http.value(forHTTPHeaderField: "Content-Type"),
+                          contentLength: http.expectedContentLength)
     }
 
     private func firstJPEG(path: String, timeout: TimeInterval) async throws -> Data {

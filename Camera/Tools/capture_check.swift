@@ -251,6 +251,11 @@ private struct CaptureCheck {
             captureExpect(!CaptureFixtureStore.shared.snapshot().urls.contains { $0.contains("kind=display") })
             await client.shutdown()
         }
+        let followed = original + original
+        let check = CCAPIParsing.checkOriginalJPEG(followed, maxBytes: 128 * 1024 * 1024)
+        captureExpect(check.accepted && check.frameBytes == original.count && check.trailingBytes == original.count)
+        captureExpect(CCAPIParsing.checkOriginalJPEG(Data(#"{"message":"x"}"#.utf8), maxBytes: 1024).branch == "not-jpeg-start")
+        captureExpect(CCAPIParsing.checkOriginalJPEG(Data(original.dropLast(2)), maxBytes: 1 << 20).branch == "no-complete-image")
         print("PASS: wrapped and truncated originals with embedded JPEG thumbnails are rejected")
         print("All capture checks passed; no camera or external HTTP transport was used")
     }

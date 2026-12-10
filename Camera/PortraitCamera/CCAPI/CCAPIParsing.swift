@@ -141,13 +141,29 @@ enum CCAPIParsing {
         return nil
     }
 
-    /// Original downloads must be the complete file, not a JPEG found inside a wrapper or metadata.
-    static func originalJPEG(in data: Data, maxBytes: Int) -> Data? {
-        guard data.count <= maxBytes, data.starts(with: [0xFF, 0xD8]),
-              let frame = firstJPEG(in: data, maxBytes: maxBytes), frame.count == data.count else {
-            return nil
+    /// What an original download turned out to be. `trailingBytes` counts data after the first complete image:
+    /// camera files may carry further pictures there, so it is recorded and no longer a reason to refuse.
+    struct OriginalJPEGCheck: Equatable {
+        var branch: String
+        var frameBytes = 0
+        var trailingBytes = 0
+        var accepted: Bool { branch == "ok" }
+    }
+
+    static func checkOriginalJPEG(_ data: Data, maxBytes: Int) -> OriginalJPEGCheck {
+        guard data.count <= maxBytes else { return OriginalJPEGCheck(branch: "too-large") }
+        guard !data.isEmpty else { return OriginalJPEGCheck(branch: "empty") }
+        guard data.starts(with: [0xFF, 0xD8]) else { return OriginalJPEGCheck(branch: "not-jpeg-start") }
+        guard let frame = firstJPEG(in: data, maxBytes: maxBytes) else {
+            return OriginalJPEGCheck(branch: "no-complete-image")
         }
-        return data
+        return OriginalJPEGCheck(branch: "ok", frameBytes: frame.count, trailingBytes: data.count - frame.count)
+    }
+
+    /// Original downloads must be the file itself from its first byte, not a JPEG found inside a wrapper, and
+    /// must hold one complete image.
+    static func originalJPEG(in data: Data, maxBytes: Int) -> Data? {
+        checkOriginalJPEG(data, maxBytes: maxBytes).accepted ? data : nil
     }
 
     static func jsonObject(from data: Data) -> Any? {

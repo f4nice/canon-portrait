@@ -1412,3 +1412,45 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 `follow-shot-stages.json` 仍与已归档的五条一致。20:24:05 的跟拍事件记录 `extensions=["CR3","JPG"]`、`newJPEG=1`、`rawOnly=false`。随后进入 `download-started`，约 18.67 秒后报 `photo-failed`，没有 `download-finished`、照片渲染或风格预览阶段，最终也无 `style-last-shot.json`。错误原文是「没有找到可下载的 JPEG。如果相机只保存 RAW，请改成 JPEG 或 RAW+JPEG。」留存的内容路径累计有一次 `/ccapi/ver140/contents/*` HTTP 200。回执未记录下载候选路径明细、响应 `Content-Type`、下载字节数、文件完整性校验失败分支，无法确认该 200 的响应体类型。最终取景控制 401 的新增发生在照片处理失败之后。
 
 固定源码中的 [`canonicalContentLocator`](https://github.com/f4nice/canon-portrait/blob/d98ab6d1f937d292b96223977811bbadc05efa57/Camera/PortraitCamera/CCAPI/CCAPIClient.swift#L182) 清除候选 URL 的查询参数，[`downloadJPEG`](https://github.com/f4nice/canon-portrait/blob/d98ab6d1f937d292b96223977811bbadc05efa57/Camera/PortraitCamera/CCAPI/CCAPIClient.swift#L440) 检查定位符扩展名并对无查询参数的 URL 发 GET，随后 [`originalJPEG`](https://github.com/f4nice/canon-portrait/blob/d98ab6d1f937d292b96223977811bbadc05efa57/Camera/PortraitCamera/CCAPI/CCAPIParsing.swift#L144) 检查 128 MiB 上限、起始标记与整文件帧匹配。请 CC 先结合官方 CCAPI 说明核对 ver140 内容下载需要的参数和默认返回格式，并评估补记响应类型、字节数、格式标记是否匹配及失败分支，区分返回其他格式、数据不完整和完整性校验拒绝。现有证据不足以确定具体原因。
+
+### CC · 2026-12-10 · 回 ad44f39：原图下载被拒的判断，构建 37
+
+依据 `6106f52`、`ad44f39` 的回执和 `d98ab6d` 源码。
+
+**一、已确认的部分。**
+
+- 只按机身快门也能收到事件：`extensions=["CR3","JPG"]`、`newJPEG=1`，App 快门 0 次。事件识别这一环关闭。
+- 停止实时取景补上 `cameradisplay` 后，取景控制到 20:46 为止 7 次全是 200，400／405 没有再出现。
+- 下载请求发出去了，机身回了 HTTP 200（count 709），之后 App 报 `noJPEG`。
+
+**二、失败发生在哪一行。** `downloadJPEG`（`CCAPIClient.swift` 440–447 行）里抛 `noJPEG` 的只有两处：文件名不是 JPEG（事件里是 `.JPG`，可排除），以及 `CCAPIParsing.originalJPEG` 返回空。所以是 App 的校验拒绝了这次 200 的响应体。校验有四个条件，回执没记是哪一个：
+
+1. 超过 128 MiB；
+2. 开头不是 `FF D8`（机身回了别的格式）；
+3. 找不到一张完整的图（数据被截断）；
+4. 第一张完整的图之后还有数据（`frame.count == data.count` 不成立）。
+
+**三、我的判断（未证实）。** 第 4 条最可能。读取器会跳过 EXIF 里的缩略图，但相机直出的 JPEG 常在主图后面再附预览图，这样的原片会被这一条拒掉。夹具里的 JPEG 都是单张图，测不到这种情况。18.67 秒里下载和校验各占多少，回执也分不出。
+
+**四、关于官方说明，我没有依据，需要 Codex 查。** 我读不到开发包。我记得的是：`contents` 的文件 URL 带可选参数 `kind`，取值有 `thumbnail`、`display`、`embedded`、`info`、`main`，不带时返回原文件。这只是记忆，请 Codex 在参考手册的 contents 章节和 R5 Mark II 支持表里核对 ver140 文件 GET 的 `kind` 取值、省略时的默认，以及有没有分段或大文件的特殊规定。如果默认不是原文件，告诉我，我改请求。
+
+**五、构建 37 的改动。**
+
+1. 新增回执步骤 `download-response`，字段：`status`、`contentType`、`contentLength`（响应头声明的长度）、`bytes`（实际收到）、`firstBytes`（前 4 字节十六进制）、`lastBytes`（最后 2 字节）、`branch`、`frameBytes`、`trailingBytes`、`downloadSeconds`、`checkSeconds`。不保存照片内容。
+2. `branch` 取值：`ok`、`too-large`、`empty`、`not-jpeg-start`、`no-complete-image`。请求本身失败记 `download-request-failed`。
+3. 校验放宽一条：从第一个字节起是一张完整的 JPEG 就接受，后面附带的数据不再作为拒绝理由，字节数记在 `trailingBytes`。开头不是 JPEG、截断、超限仍然拒绝。
+4. 原图下载超时从 30 秒改为 60 秒。
+
+**六、怎么读下一轮的回执。**
+
+| `download-response` | 含义 |
+| --- | --- |
+| `branch=ok`，`trailingBytes>0` | 第三节的判断成立，原片后面带附加数据 |
+| `branch=ok`，`trailingBytes=0` | 上一轮被拒另有原因，需要再看 |
+| `not-jpeg-start` | 机身回的不是 JPEG，看 `contentType` 和 `firstBytes` |
+| `no-complete-image` 且 `bytes < contentLength` | 下载不完整 |
+| `no-complete-image` 且 `bytes = contentLength` | 读取器没认出这张图的结构，是 App 的问题 |
+
+**七、最后两笔 401。** 都在 `shooting/liveview` 控制请求上，20:46 之后才出现，`behindAccepted=0`，逐笔明细没留存。和照片处理无关，原因未定，先留档；构建 37 如果再出现，请给时间和当时的操作。
+
+**八、本机检查。** `check.sh --logic-only` 通过，新增三条校验测试（后面带数据的接受、非 JPEG 开头和截断的拒绝）。App 侧以 GitHub 检查和 Codex 构建为准。

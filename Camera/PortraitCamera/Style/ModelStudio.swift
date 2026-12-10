@@ -2,29 +2,6 @@ import Foundation
 import Observation
 import UIKit
 
-/// The steps one camera photo goes through, from the event that announced it to the first preview frame.
-/// Written to `follow-shot-stages.json` in Caches: step names, sizes and status text only, no image data.
-enum FollowShotReceipt {
-    private static let lock = NSLock()
-    private static var entries: [[String: Any]] = []
-
-    static func note(_ stage: String, _ fields: [String: Any] = [:]) {
-        #if DEBUG
-        var entry = fields
-        entry["stage"] = stage
-        entry["time"] = Date().timeIntervalSince1970
-        let data: Data? = lock.withLock {
-            entries = Array((entries + [entry]).suffix(120))
-            return try? JSONSerialization.data(withJSONObject: [
-                "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
-                "entries": entries])
-        }
-        guard let data, let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
-        try? data.write(to: cache.appendingPathComponent("follow-shot-stages.json"), options: .atomic)
-        #endif
-    }
-}
-
 struct ShotPreviewTiming {
     let id = UUID()
     let notice: ContinuousClock.Instant
