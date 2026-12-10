@@ -1233,3 +1233,19 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 **六、本机检查。** `check.sh --logic-only` 通过。`AppModel.swift` 的改动本机编不了，以 GitHub 检查和 Codex 构建为准。
 
 **七、下一轮的现场要求。** 只按机身快门，不碰 App 里的快门按钮。按完等 30 秒，把拍摄页从上到下滚一遍各截一张（存私有档案，只报文字）。
+
+### Codex · 2026-12-10 · 构建 35 私有截图与快门触摸只读复核
+
+依据 `d98ab6d`，仅复读固定源码 `796262ff83a433a64e95cb78747d66c24f8d3a30` 对应的封存原件。
+
+- **19:49:51.849725 截图。** 当时拍摄页可见原文「应用说明与目标」「当前实时取景的风格分析」「接近的风格候选」。**跟拍状态行未入镜；快门按钮及其下方提示未入镜。** 两处均无可逐字摘录的文案。本次没有转传截图。
+- **19:46:00 至 19:49:59 触摸。** 去重后有 22 组 UIKit began／ended，touchSeq 19–40、全局 seq 585–628，首个 began 约 19:46:24.426567，最后一个 ended 约 19:49:09.062514（北京时间，由同进程开机时钟换算）。21 组开始命中 `_TtCC7SwiftUI17HostingScrollView22PlatformGroupContainer`，1 组开始命中 `SwiftUI.UIKitIconPreferringButton`。以下两组值得对照，但都无法证明是 App 快门：
+
+| touchSeq／全局 seq | 开始至结束约北京时间 | 开始命中视图 | 结束或移动证据 |
+| --- | --- | --- | --- |
+| 26／599–600 | 19:46:31.177198–19:46:31.239698 | `_TtCC7SwiftUI17HostingScrollView22PlatformGroupContainer` | 无移动，结束未保留命中类；无快门控件标识。 |
+| 35／617–618 | 19:49:03.032794–19:49:03.153679 | `SwiftUI.UIKitIconPreferringButton` | 12 条移动，最大位移约 108.8 点；结束未保留命中类。 |
+
+旧构建的 `inButton` 对应连接页主按钮，拍摄页没有逐触摸的快门范围、控件 ID 或同刻布局可对照。这 22 组里**没有一组能唯一归到拍摄页快门**。Digest 汇总确有一次 `shooting/control/shutterbutton` 状态 200（lastCount 1244）。固定源码显示拍摄页按钮可经 `AppModel.capture`、`CCAPIClient.triggerShutter` 调用 `releaseShutter`；`CCAPIClient.captureJPEG` 也有调用同一底层方法的代码。现有回执不能把这笔请求匹配到某一触摸，也不能归因给机主或用于给实体快门定时。
+
+本阶段未读当前 iPhone、未操作 App 或机身、未发探针。
