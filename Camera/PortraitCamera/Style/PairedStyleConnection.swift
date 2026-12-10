@@ -11,6 +11,8 @@ final class PairedStyleConnection: @unchecked Sendable {
     private var waiter: CheckedContinuation<Data, Error>?
     private var finished = false
     private var timeout: DispatchWorkItem?
+    private var connectDeadline: DispatchWorkItem?
+    private var ready = false
     private var header = Data()
     private var payload = Data()
     private var bodyLength: Int?
@@ -83,9 +85,18 @@ final class PairedStyleConnection: @unchecked Sendable {
                     let timeout = DispatchWorkItem { [weak self] in self?.finish(.failure(URLError(.timedOut))) }
                     self.timeout = timeout
                     self.queue.asyncAfter(deadline: .now() + (body == nil ? 15 : (accept == "image/jpeg" ? 600 : 240)), execute: timeout)
+                    // A server the phone has no route to otherwise holds the caller for the system's own TCP
+                    // timeout, over a minute, with the page still saying it is working.
+                    let deadline = DispatchWorkItem { [weak self] in
+                        guard let self, !self.ready else { return }
+                        self.finish(.failure(StyleServiceError.unreachable("connect-timeout " + self.pathSummary())))
+                    }
+                    self.connectDeadline = deadline
+                    self.queue.asyncAfter(deadline: .now() + 8, execute: deadline)
                     self.connection.stateUpdateHandler = { state in
                         switch state {
                         case .ready:
+                            self.ready = true
                             self.connection.send(content: wire, completion: .contentProcessed { error in
                                 if let error { self.finish(.failure(error)); return }
                                 if let body {
@@ -94,7 +105,9 @@ final class PairedStyleConnection: @unchecked Sendable {
                                     })
                                 } else { self.receive() }
                             })
-                        case .failed(let error), .waiting(let error): self.finish(.failure(error))
+                        case .failed(let error), .waiting(let error):
+                            self.finish(.failure(self.ready ? error
+                                : StyleServiceError.unreachable(StyleFailure.detail(error) + " " + self.pathSummary())))
                         case .cancelled: self.finish(.failure(CancellationError()))
                         default: break
                         }
@@ -105,6 +118,14 @@ final class PairedStyleConnection: @unchecked Sendable {
         } onCancel: {
             self.queue.async { self.finish(.failure(CancellationError())) }
         }
+    }
+
+    /// Whether the system saw a route, and over which kinds of interface. No addresses or names.
+    private func pathSummary() -> String {
+        guard let path = connection.currentPath else { return "path=none" }
+        let kinds = [(NWInterface.InterfaceType.wifi, "wifi"), (.cellular, "cellular"), (.wiredEthernet, "wired")]
+            .filter { path.usesInterfaceType($0.0) }.map(\.1).joined(separator: "+")
+        return "path=\(path.status) via=\(kinds.isEmpty ? "none" : kinds)"
     }
 
     private func receive() {
@@ -167,9 +188,29 @@ final class PairedStyleConnection: @unchecked Sendable {
         finished = true
         timeout?.cancel()
         timeout = nil
+        connectDeadline?.cancel()
+        connectDeadline = nil
         connection.stateUpdateHandler = nil
         connection.cancel()
         waiter?.resume(with: result)
         waiter = nil
+    }
+}
+
+/// What kind of failure a style request met, for the on-device receipt: a class and a code, nothing else.
+enum StyleFailure {
+    static func detail(_ error: Error) -> String {
+        if case StyleServiceError.unreachable(let how) = error { return "unreachable " + how }
+        if let error = error as? NWError {
+            switch error {
+            case .posix(let code): return "posix:\(code.rawValue)"
+            case .dns(let code): return "dns:\(code)"
+            case .tls(let status): return "tls:\(status)"
+            default: return "network:other"
+            }
+        }
+        if let error = error as? URLError { return "url:\(error.code.rawValue)" }
+        if error is CancellationError { return "cancelled" }
+        return String(describing: type(of: error))
     }
 }

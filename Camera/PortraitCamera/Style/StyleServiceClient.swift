@@ -58,8 +58,11 @@ struct ModelStyleResponse: Decodable, Sendable {
 
 enum StyleServiceError: LocalizedError {
     case invalidAddress, redirect, unauthorized, overloaded, invalidResponse, tooLarge, server(Int)
+    /// No connection was made. The text says how it failed, never where to.
+    case unreachable(String)
     var errorDescription: String? {
         switch self {
+        case .unreachable: return "连不上风格服务器，本张只有手机本地预览。手机连着相机热点时通常到不了测试 Mac。"
         case .invalidAddress: return "设备的风格服务配置无效，请通过测试 Mac 重新配对。"
         case .redirect: return "服务返回了重定向，请填写最终服务地址后重试。"
         case .unauthorized: return "服务访问令牌无效或尚未设置。"

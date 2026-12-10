@@ -437,7 +437,15 @@ actor CCAPIClient {
         #endif
     }
 
-    private func downloadJPEG(_ locator: String) async throws -> Data {
+    /// The camera's reduced copy of a stored JPEG (`kind=display`), a small file that arrives in seconds where
+    /// the original takes minutes over the camera's own Wi-Fi.
+    func downloadDisplayJPEG(_ locator: String) async throws -> Data {
+        guard let canonical = canonicalContentLocator(locator) else { throw CCAPIError.invalidContentLocator }
+        return try await downloadJPEG(canonical, kind: "display")
+    }
+
+    private func downloadJPEG(_ locator: String, kind: String? = nil) async throws -> Data {
+        let label = kind ?? "main"
         guard CCAPIParsing.isJPEGLocator(locator) else {
             FollowShotReceipt.note("download-refused", ["branch": "not-jpeg-name"])
             throw CCAPIError.noJPEG
@@ -447,10 +455,12 @@ actor CCAPIClient {
         do {
             // Not 60: that is URLRequest's own default, and a request left at the default may be held to the
             // session's 12 seconds without data instead.
-            result = try await send(path: locator, method: "GET", body: nil, timeout: 90)
+            result = try await send(path: locator, method: "GET", body: nil,
+                                    query: kind.map { [URLQueryItem(name: "kind", value: $0)] } ?? [],
+                                    timeout: kind == nil ? 90 : 30)
         } catch {
             FollowShotReceipt.note("download-request-failed", [
-                "error": String(describing: error), "seconds": Date().timeIntervalSince(started)])
+                "kind": label, "error": String(describing: error), "seconds": Date().timeIntervalSince(started)])
             throw error
         }
         let received = Date()
@@ -458,7 +468,7 @@ actor CCAPIClient {
         // Sizes, type and the file's first and last marker bytes: enough to tell another format, a cut-off
         // body and a refused original apart, without keeping any of the picture.
         FollowShotReceipt.note("download-response", [
-            "status": result.status, "contentType": result.contentType ?? "", "contentLength": result.contentLength,
+            "kind": label, "status": result.status, "contentType": result.contentType ?? "", "contentLength": result.contentLength,
             "bytes": result.data.count, "firstBytes": result.data.prefix(4).map { String(format: "%02X", $0) }.joined(),
             "lastBytes": result.data.suffix(2).map { String(format: "%02X", $0) }.joined(),
             "branch": check.branch, "frameBytes": check.frameBytes, "trailingBytes": check.trailingBytes,

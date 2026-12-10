@@ -49,6 +49,7 @@ final class BrowsePhotoStyles {
             canRetry = !missing.isEmpty
             status = canRetry ? missing.joined(separator: "、") + " 暂不可用。" : nil
         } catch {
+            FollowShotReceipt.note("browse-failed", ["detail": StyleFailure.detail(error), "cancelled": Task.isCancelled])
             guard revision == id, activeRun == run, !Task.isCancelled else { return }
             status = error.localizedDescription
             canRetry = true

@@ -32,6 +32,7 @@ enum CameraLink: String, CaseIterable, Identifiable {
 protocol CameraPhotoSource: Sendable {
     func pollAddedEvents() async throws -> [String]
     func downloadOriginalJPEG(_ locator: String) async throws -> Data
+    func downloadDisplayJPEG(_ locator: String) async throws -> Data
     func currentSettings() async -> CameraSettings
     func writeSetting(_ setting: CCAPISetting, value: String) async throws -> CCAPISetting
     func triggerShutter() async throws

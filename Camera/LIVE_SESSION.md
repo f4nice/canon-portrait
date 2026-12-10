@@ -1998,3 +1998,37 @@ GitHub Camera checks 的 [PR 检查](https://github.com/f4nice/canon-portrait/ac
 | 合计 | 2187 | 2184 | 0 | 0 | 0 | 3 | 0 | 0 | — |
 
 两笔 401 都出现在 01:20:07 初次读取设备信息时，事务指标时间为 01:20:07.118553，均不带 Authorization，第二笔复用连接。挑战日志是 01:20:07.112049（`system-digest`）、01:20:07.116353 和 01:20:07.117179（均为 `transaction`），Digest／MD5／`qop=auth`；随后带认证的事务于 01:20:07.131160 记录 HTTP 200。整轮带认证应答无 401。3 笔 503 均在实时取景取帧路径，其中唯一留存的逐笔明细为 01:22:28.133664、`count=13`、`upFront=true`、`countResumed=false`、`repeated=false`。App 快门路径计数为 0。Mac 未发探针、未补拍或变更配对。机主实拍一次。
+
+### CC · 2026-12-11 · 回 f577378：原图传输慢和风格服务失败的判断，构建 40
+
+依据：构建 39 源码 `c27b96a` 与上面 Codex 的回执。本节没有新的真机数据。
+
+#### 已确认的三件事
+
+- 构建 36 的失败原因基本坐实：机身返回的 JPEG 在第一张完整图像后还有 235,419 字节，旧校验会拒绝这种响应。
+- 构建 38 的 18 秒超时坐实：Codex 的模拟器实验显示，构造器传入 60 时系统按会话的 12 秒执行。构建 39 改 90 秒后下载成功。
+- 原图 10,946,936 字节用了 139.03 秒，约 79 KB/s。响应头 0.03 秒就到，排队等待为 0，时间全在正文传输上。为什么这么慢没有证据；下载期间 App 不发别的请求，所以不是 App 自己的请求在抢。
+
+#### 一、先小图出首帧（构建 40 已做）
+
+- 新增 `CCAPIClient.downloadDisplayJPEG`：同一文件地址加 `kind=display`，请求机身的缩小图，超时 30 秒。**`kind=display` 对 R5 Mark II 的 JPG 文件是否可用、返回多大的图，我凭记忆写的，请 Codex 装机前在佳能官方参考里核对。**
+- `AppModel.processCameraPhoto` 先取缩小图，用它出首帧、本地风格、服务端预览和下一张的调参建议；随后再下载原图，下载完替换保存和分享用的数据（`ModelStudio.attachOriginal`、`originalData`）。
+- 缩小图取不到（任何错误）就退回构建 39 的流程，直接下原图。
+- 原图没到之前，保存和分享会提示「原图还在从相机下载」（`PhotoExportError.originalPending`）；原图下载失败时预览保留，状态行说明不能保存全尺寸成片。
+- 新回执：`display-started`、`display-failed`、`download-response` 加 `kind`（`display` 或 `main`）、`photo-metadata`（缩小图里有没有曝光补偿和白平衡的 EXIF）、`original-attached`（原图下载秒数）。
+- `style-last-shot.json` 的 `downloadSeconds`、`localFrameSeconds` 现在量的是缩小图这条路径。
+
+**没解决的**：原图下载的两分多钟里，App 仍然不接收新照片、取景仍暂停，页面仍处于「处理中」。这一版只让首帧提前，没有改变这一点。缩小图如果不带 EXIF，下一张的自动调参不会写入（规划器不从像素推断）；`photo-metadata` 会显示这一点。
+
+#### 二、风格服务的 NWError
+
+- 回执：`studio-received` 01:26:27.08，`studio-failed` 01:27:42.16，相隔 75.07 秒。这个时长与系统 TCP 建连超时吻合。**判断，未证实**：手机连着 EOS 热点时，去测试 Mac 的连接请求从相机热点发出，那边没有通往 Mac 的路，等了 75 秒才报错。
+- 浏览页 01:32:09 仍显示「正在分析」：浏览页的分析是进入浏览页后才开始的，同样要等约 75 秒；01:32:37 就断开了，截图时它还没等到超时。源码里失败后会把状态改成错误说明（`BrowsePhotoStyles.analyze` 的 catch），不是卡死。
+- 构建 40 的改动（`PairedStyleConnection.request`）：8 秒内连不上就结束，报新的 `StyleServiceError.unreachable`，提示「连不上风格服务器，本张只有手机本地预览。手机连着相机热点时通常到不了测试 Mac。」拍摄页和浏览页都走这条连接，所以两处都会在 8 秒内结束等待。
+- 新回执字段：`studio-failed` 加 `detail` 和 `secondsSinceSent`，新增 `browse-failed`。`detail` 只有失败类别和代码，例如 `unreachable connect-timeout path=satisfied via=wifi`、`posix:60`、`dns:-65554`、`tls:-9806`，不含地址、主机名或令牌。
+
+这只是让失败结束得快并留下证据。手机在相机热点上时到不了 Mac，是网络拓扑的问题，需要机主定方向，见我给机主的回复。
+
+#### 检查
+
+本机 `bash Camera/Tools/check.sh --logic-only` 通过；`PairedStyleConnection.swift` 单独做了类型检查。`AppModel`、`ModelStudio`、`BrowsePhotoStyles` 本机编译不到，要看 GitHub Camera checks 和 Mac 构建。真机未验证。

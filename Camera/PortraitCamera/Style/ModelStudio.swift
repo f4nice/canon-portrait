@@ -32,7 +32,8 @@ final class ModelStudio {
     private(set) var images: [String: UIImage] = [:]
     private(set) var results: [ModelStyleResult] = []
     private struct ReceivedPhoto {
-        let original: Data
+        var original: Data
+        var originalPending: Bool
         let proxy: Data
         let filename: String
         let preset: StylePreset
@@ -40,6 +41,8 @@ final class ModelStudio {
     }
 
     private var receivedPhoto: ReceivedPhoto?
+    /// An original that arrived before its reduced copy finished becoming a preview.
+    @ObservationIgnored private var pendingOriginal: (filename: String, jpeg: Data)?
     private var hasExplicitSelection = false
     private(set) var selectedEngine: String?
     private(set) var message: String?
@@ -84,6 +87,7 @@ final class ModelStudio {
 
     func photoExport() throws -> PhotoExport {
         guard let photo = receivedPhoto, localPreview != nil else { throw PhotoExportError.noSelection }
+        guard !photo.originalPending else { throw PhotoExportError.originalPending }
         let look: PhotoExport.Look
         if let engine = selectedEngine {
             guard images[engine] != nil else { throw PhotoExportError.noSelection }
@@ -133,6 +137,7 @@ final class ModelStudio {
         job = nil
         timing = nil
         receivedPhoto = nil
+        pendingOriginal = nil
         hasExplicitSelection = false
         images = [:]
         selectedEngine = nil
@@ -142,7 +147,17 @@ final class ModelStudio {
         busy = false
     }
 
-    func receive(_ jpeg: Data, filename: String, notice: ContinuousClock.Instant, appTap: ContinuousClock.Instant?,
+    /// The full-size file for a photo first shown from the camera's reduced copy.
+    func attachOriginal(_ jpeg: Data, filename: String) {
+        guard receivedPhoto?.filename == filename, receivedPhoto?.originalPending == true else {
+            pendingOriginal = (filename, jpeg)
+            return
+        }
+        receivedPhoto?.original = jpeg
+        receivedPhoto?.originalPending = false
+    }
+
+    func receive(_ jpeg: Data, filename: String, originalPending: Bool = false, notice: ContinuousClock.Instant, appTap: ContinuousClock.Instant?,
                  downloaded: ContinuousClock.Instant, goal: PhotoStyleGoal, instruction: String) {
         reset()
         let serverProfile = enabled ? profile : nil
@@ -161,7 +176,10 @@ final class ModelStudio {
                 guard timing?.id == shot.id else { return }
                 guard let preview = UIImage(data: bytes) else { throw StyleServiceError.invalidResponse }
                 FollowShotReceipt.note("studio-preview-made", ["bytes": bytes.count])
-                receivedPhoto = ReceivedPhoto(original: jpeg, proxy: bytes, filename: filename, preset: goal.preset, instruction: instruction)
+                receivedPhoto = ReceivedPhoto(original: jpeg, originalPending: originalPending, proxy: bytes,
+                                              filename: filename, preset: goal.preset, instruction: instruction)
+                if let waiting = pendingOriginal, waiting.filename == filename { attachOriginal(waiting.jpeg, filename: filename) }
+                pendingOriginal = nil
                 localPreview = preview
                 guard let profile = serverProfile else { message = nil; return }
                 if let chart {
@@ -194,6 +212,8 @@ final class ModelStudio {
                 message = "本张照片 · \(count)/3 个引擎完成"
             } catch {
                 FollowShotReceipt.note("studio-failed", ["error": String(describing: type(of: error)),
+                                                         "detail": StyleFailure.detail(error),
+                                                         "secondsSinceSent": timing?.sent.map { ShotPreviewTiming.seconds($0, .now) } ?? -1,
                                                          "cancelled": Task.isCancelled, "current": timing?.id == shot.id])
                 if timing?.id == shot.id && !Task.isCancelled {
                     message = "服务器预览未完成：\(error.localizedDescription)"

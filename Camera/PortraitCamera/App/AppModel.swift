@@ -82,6 +82,8 @@ final class AppModel {
     private(set) var appliedSituation = ""
     private(set) var isApplyingContext = false
     private var originalData: Data?
+    /// A camera photo is on screen from its reduced copy while the full-size file is still coming.
+    private(set) var cameraOriginalPending = false
     private var resultStats: LuminanceStats?
     private var previewStats: LuminanceStats?
     private(set) var resultIsCameraPhoto = false
@@ -578,6 +580,7 @@ final class AppModel {
     }
 
     func browseExport() throws -> PhotoExport {
+        guard !(cameraOriginalPending && resultIsCameraPhoto) else { throw PhotoExportError.originalPending }
         guard let originalData, !isProcessingPhoto, !isApplyingContext else { throw PhotoExportError.noSelection }
         let look: PhotoExport.Look
         if showingOriginal {
@@ -854,22 +857,82 @@ final class AppModel {
         let adjustmentVersion = adjustmentRevision
         defer { photoWorkflow.finish() }
         let source = "相机新增照片 \(CCAPIParsing.filename(ticket.locator)) · #\(ticket.sequence)"
+        var previewShown = false
         do {
             await liveViewStopTask?.value
             let baseline = await client.currentSettings()
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            let filename = CCAPIParsing.filename(ticket.locator)
+            // The camera's reduced copy first: over the camera's own Wi-Fi the original takes minutes.
+            FollowShotReceipt.note("display-started", ["sequence": ticket.sequence])
+            var display: Data?
+            do {
+                display = try await client.downloadDisplayJPEG(ticket.locator)
+            } catch {
+                FollowShotReceipt.note("display-failed", ["sequence": ticket.sequence, "error": String(describing: error)])
+            }
+            guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            if let display {
+                await showAndAdjust(display, originalPending: true, ticket: ticket, using: client, epoch: epoch,
+                                    revision: adjustmentVersion, baseline: baseline, source: source)
+                guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            }
+            if display != nil, latestPhotoSource == source {
+                // Stays set if the original never arrives, so a reduced copy is not saved as the full photo.
+                cameraOriginalPending = true
+                previewShown = true
+                let shownStatus = followStatus
+                followStatus = shownStatus + " 正在下载原图，完成前不接收新照片。"
+                FollowShotReceipt.note("download-started", ["sequence": ticket.sequence])
+                let started = ContinuousClock.now
+                let jpeg = try await client.downloadOriginalJPEG(ticket.locator)
+                FollowShotReceipt.note("download-finished", ["sequence": ticket.sequence, "bytes": jpeg.count])
+                guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+                // Same photo, full size: the previews on screen stay, only what save and share use changes.
+                let stillShown = latestPhotoSource == source
+                if stillShown { originalData = jpeg; cameraOriginalPending = false }
+                studio.attachOriginal(jpeg, filename: filename)
+                FollowShotReceipt.note("original-attached", [
+                    "sequence": ticket.sequence, "stillShown": stillShown,
+                    "seconds": ShotPreviewTiming.seconds(started, .now)])
+                followStatus = shownStatus + " 原图已下载。"
+                return
+            }
             FollowShotReceipt.note("download-started", ["sequence": ticket.sequence])
             let jpeg = try await client.downloadOriginalJPEG(ticket.locator)
             FollowShotReceipt.note("download-finished", ["sequence": ticket.sequence, "bytes": jpeg.count])
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            await showAndAdjust(jpeg, originalPending: false, ticket: ticket, using: client, epoch: epoch,
+                                revision: adjustmentVersion, baseline: baseline, source: source)
+        } catch {
+            FollowShotReceipt.note("photo-failed", ["sequence": ticket.sequence, "error": message(from: error)])
+            guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
+            if previewShown {
+                // The preview is already on screen; only the full-size file is missing.
+                followStatus = "已显示预览，但原图没有下载完，暂时不能保存全尺寸成片。" + message(from: error)
+                adjustmentLog.append("原图下载未完成：" + message(from: error))
+                return
+            }
+            followStatus = "这张新增照片未完成处理，不会调整相机。" + message(from: error)
+            adjustmentLog = [source, message(from: error)]
+        }
+    }
+
+    /// Shows one camera photo, from its reduced copy or its original, and plans the next shot from it.
+    private func showAndAdjust(_ jpeg: Data, originalPending: Bool, ticket: FollowPhotoTicket,
+                               using client: any CameraPhotoSource, epoch: UUID, revision adjustmentVersion: UInt64,
+                               baseline: CameraSettings, source: String) async {
             let downloaded = ContinuousClock.now
             let tap = timedAppShot.flatMap { $0.sequence == ticket.sequence && $0.tap <= ticket.notice ? $0.tap : nil }
             let isTimingTarget = studio.chartSession != nil
-            studio.receive(jpeg, filename: CCAPIParsing.filename(ticket.locator), notice: ticket.notice, appTap: tap, downloaded: downloaded, goal: styleGoal, instruction: appliedSituation)
+            studio.receive(jpeg, filename: CCAPIParsing.filename(ticket.locator), originalPending: originalPending, notice: ticket.notice, appTap: tap, downloaded: downloaded, goal: styleGoal, instruction: appliedSituation)
             let metadata = PhotoMetadataReader.read(jpeg)
+            FollowShotReceipt.note("photo-metadata", ["fromDisplay": originalPending,
+                                                     "exposureBias": metadata.exposureBiasStops != nil,
+                                                     "whiteBalance": metadata.isAutoWhiteBalance != nil])
             let stats = await Self.sample(jpeg)
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
-            let shown = await present(data: jpeg, note: "已自动读取相机新增原片；后续设置调整只作用于下一张。", source: source, openResults: false, preparedStats: stats,
+            let shown = await present(data: jpeg, note: originalPending ? "已显示相机新增照片的预览图，原图随后下载；后续设置调整只作用于下一张。" : "已自动读取相机新增原片；后续设置调整只作用于下一张。", source: source, openResults: false, preparedStats: stats,
                 valid: { self.current(ticket, epoch: epoch) && !Task.isCancelled })
             FollowShotReceipt.note("local-render", ["sequence": ticket.sequence, "shown": shown,
                                                     "styles": styledImages.count, "message": resultMessage ?? ""])
@@ -890,12 +953,6 @@ final class AppModel {
             await adjustNextShot(ticket, using: client, epoch: epoch, revision: adjustmentVersion,
                                  baseline: baseline, metadata: metadata, suggestion: suggestion)
             if current(ticket, epoch: epoch) { followStatus = "已处理新照片；下一张设置结果见下方记录。" }
-        } catch {
-            FollowShotReceipt.note("photo-failed", ["sequence": ticket.sequence, "error": message(from: error)])
-            guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
-            followStatus = "这张新增照片未完成处理，不会调整相机。" + message(from: error)
-            adjustmentLog = [source, message(from: error)]
-        }
     }
 
     private func adjustNextShot(_ ticket: FollowPhotoTicket, using client: any CameraPhotoSource, epoch: UUID,
@@ -1010,6 +1067,7 @@ final class AppModel {
         originalData = data
         latestPhotoSource = source
         resultIsCameraPhoto = cameraPhoto
+        cameraOriginalPending = false
         resultStats = nil
         styledImages = [:]
         selectedBrowseEngine = nil
