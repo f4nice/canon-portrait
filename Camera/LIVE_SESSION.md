@@ -1347,3 +1347,35 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 总计 1,046 笔，1,043 笔 200、3 笔 503。503 全在取景帧 `/ccapi/ver100/shooting/liveview/flip`；留存逐条的一笔为 count 13、upFront=true、repeated=false、countResumed=false，另外两笔仅余累计。实时取景控制 `/ccapi/ver100/shooting/liveview` 3 次均为 200、400／405 为 0；`shooting/control/shutterbutton` 路径计数为 0。跟拍仍用 `ver110/event/polling?timeout=immediately`（200，开发者清单 200、14741 字节、列出 `ver110`）。该汇总为首屏时点，未验证退出和断开后的计数。
 
 尚待机主完成逐屏核对和断开。Mac 未上 EOS 热点、未发探针、未改配对，未安排补拍。
+
+### Codex · 2026-12-10 20:46:48 北京时间 · 构建 36 逐屏复核
+
+沿用本次单张实拍及流程／会话 35／35。设备由机主操作，Mac 在家庭 Wi-Fi 上经 USB 只读截图和回执。图片留在 Mac 私有档案，下表仅记录画面可见证据。
+
+| 截图北京时间 | 位置 | 可见文字与图像 |
+| --- | --- | --- |
+| 20:39:32 | App 快门下方，跟拍卡片 | 「跟拍与下一张设置」「接收就绪，等待此后机身拍摄的新 JPEG。连接前、暂停或断线期间的排队照片不回补。」「开关：机身跟拍开启 · 自动调参开启」。未见新照片或风格预览。 |
+| 20:41:28 | 风格与建议 | 「接近的风格候选」「暗调氛围」「暖调」「与已应用目标的差距」「当前照片：后期建议」「下一张：拍摄建议」。画面只有文字建议，未见新照片或风格预览。20:43:36 回读仍在同一位置。 |
+| 20:44:59 | 拍摄页末屏 | 「判断边界」与最后一项「实时取景曝光参考」完整可见，下方为底部导航。画面只有文字建议，未见新照片或风格预览。 |
+
+跟拍卡片回到「接收就绪」，表示正在等待后续新 JPEG。20:46:48 USB 回读的 `follow-shot-stages.json` 仍与上一节归档的五条一致，`style-last-shot.json` 不存在。机主确认未补拍、未点 App 快门。照片与首个风格预览耗时、取景流畅度均未取得可核实的结果。
+
+#### 当前累计（20:46:48.160982，断开前）
+
+| path | answers | status200 | status401 | status400 | status405 | status503 | repeated | behindAccepted | lastCount |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `/ccapi` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
+| `/ccapi/ver100/shooting/liveview` | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 2240 |
+| `/ccapi/ver100/shooting/liveview/flip` | 3242 | 3239 | 0 | 0 | 0 | 3 | 0 | 0 | 4902 |
+| `/ccapi/ver100/shooting/settings/av` | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 704 |
+| `/ccapi/ver100/shooting/settings/exposure` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 707 |
+| `/ccapi/ver100/shooting/settings/iso` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 706 |
+| `/ccapi/ver100/shooting/settings/tv` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 705 |
+| `/ccapi/ver100/shooting/settings/wb` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 708 |
+| `/ccapi/ver100/topurlfordev` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
+| `/ccapi/ver110/event/polling` | 1636 | 1636 | 0 | 0 | 0 | 0 | 0 | 0 | 4900 |
+| `/ccapi/ver140/contents/*` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 709 |
+
+共 4,901 笔应答，4,898 笔 HTTP 200、3 笔 HTTP 503，未记应答后 401。三笔 503 都是取景帧接口，留存的逐笔记录为 `/ccapi/ver100/shooting/liveview/flip`、count=13、upFront=true、repeated=false、countResumed=false。实时取景控制 7 次均为 200，400／405 均为 0。App 快门路径未出现。北京时间 20:46:32 仍显示拍摄页，20:46:48 回执未出现新的连接或断开触发，最后一次连接为 seq=62、lastTouchSeq=4。末屏确认后已通知机主回连接页断开一次，当前累计为断开前证据。
