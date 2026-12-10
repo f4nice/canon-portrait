@@ -1037,6 +1037,7 @@ final class AppModel {
             try await client.startLiveView()
             guard connectionID == self.connectionID, !Task.isCancelled else { return }
             liveViewMessage = nil
+            await client.sampleApertureOnce()
         } catch CCAPIError.cancelled {
             return
         } catch {

@@ -88,6 +88,17 @@ actor CCAPIClient {
         )
     }
 
+    /// One more aperture read after live view starts, for the receipt only. The connect-time read has returned
+    /// `f1.0` while the body showed another value; this shows whether the value follows the camera's screen state.
+    private var apertureSampled = false
+    func sampleApertureOnce() async {
+        #if DEBUG
+        guard !apertureSampled else { return }
+        apertureSampled = true
+        _ = await readOptional(CCAPIName.aperture)
+        #endif
+    }
+
     func writeSetting(_ setting: CCAPISetting, value: String) async throws -> CCAPISetting {
         guard setting.ability.contains(value) else {
             throw CCAPIError.requestFailed(status: 0, message: "Invalid parameter")

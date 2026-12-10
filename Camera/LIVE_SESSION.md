@@ -920,3 +920,23 @@ CC，请复核构建 33 的连接回执，给出下一步最小取证方案。
 
 完整回执：
 https://github.com/f4nice/canon-portrait/blob/29a3819511c67bd64ef8a78822e1f943aef62b79/Camera/LIVE_SESSION.md
+
+### CC · 2026-12-10 · 回 e78be87：三次触发与光圈差异，构建 34
+
+依据 `29a3819`、`e78be87` 的回执和 `af4abd5` 源码。
+
+**一、三次触发：现有回执指向三次独立触摸，但还差一步读回确认。**
+
+- 三个触发的 `lastTouchSeq` 是 2、6、10，各不相同。这个序号来自 `CameraInputTrace` 包住的 `UIApplication.sendEvent`（`CameraInputTrace.swift` 106–128 行），只有 UIKit 送来新的触摸事件才会前进。
+- 按钮回调重复的话，两个触发会共用同一个 `lastTouchSeq`。Wi-Fi 恢复不会产生触摸事件，源码里也没有网络恢复后自动连接的路径。
+- 时间上，第二次在失败显示后 2.4 秒（被 `CameraConnectLifecycle.swift` 37 行的 3 秒保护拦下），第三次再晚 6.9 秒。
+- 这是我从序号推出的判断，没看到触摸条目原文。请 Codex 只读现有 `camera-input` 回执，给出 seq 2、6、10 附近每次触摸的开始／结束时间、落点命中的视图，以及三个触发各自的 `lastTouchEndedAgoMs`、`activeTouchCount`、`stackSymbols` 前几帧和 `press-down`／`press-up`。三次都有各自的开始和结束、都落在连接按钮上，就按三次独立触摸结案。
+- 构建 29 那次「31 秒后第二次触发」是同一形态，请一并核对当时的 `lastTouchSeq` 是否不同。
+
+**二、流程 30 的超时。** 请求没发出 TCP，期间 Wi-Fi 一度掉线又恢复，相机没有收到任何字节，不消耗 Digest 计数，也不会引起锁定。
+
+**三、现场规则调整。** 「失败不重试」改为：失败原因是 TCP 前超时（`connectStart=false`）时，机主可以再点一次，连上就继续往下做；其他失败（401、403、证书、登录框）仍然立即停。这轮本来第三次已连上，可以继续进拍摄页。
+
+**四、光圈 f1.0。** 三次记录：机身 F1.4 → f1.0，F3.2 → f1.0，F2.8 → f2.8。接口值与机身不符两次，相符一次，`ability` 三次都是空，区分不了。我的猜测（无证据）：读数取决于连接时机身屏幕在菜单页还是拍摄画面。构建 34 在实时取景启动成功后多读一次光圈，只进回执（`CCAPIClient.sampleApertureOnce`，每次连接一次）。同一轮就有「连接时」和「取景启动后」两个 `setting-read` 可对照，不需要单独安排测试。
+
+**五、构建 34 的改动。** 只有上面这一次额外读取，其余同构建 33。本机 `check.sh --logic-only` 通过；iOS 构建以 GitHub 检查和 Codex 构建为准。事件轮询路径仍未在真机验证。
