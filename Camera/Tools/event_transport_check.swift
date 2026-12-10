@@ -67,6 +67,8 @@ private final class Fixture: @unchecked Sendable {
         }
         if path.hasSuffix("/deviceinformation") { return json(["productname": "Event fixture"]) }
         if path.hasSuffix("/devicestatus/battery") { return json(["batterylist": [["level": "80"]]]) }
+        // No API list here: the client falls back to its default polling order.
+        if path.hasSuffix("/topurlfordev") { return Reply(status: 404) }
         if path.hasSuffix("/event/polling") {
             requests.polls += 1
             switch scenario {

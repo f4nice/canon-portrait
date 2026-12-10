@@ -72,7 +72,11 @@ private final class CaptureFixtureStore: @unchecked Sendable {
             return json(["productname": "Capture fixture"])
         }
         if path.hasSuffix("/devicestatus/battery") { return json(["batterylist": [["level": "80"]]]) }
+        if path.hasSuffix("/topurlfordev") {
+            return json(["ver110": [["path": "/ccapi/ver110/event/polling", "get": true]]])
+        }
         if path.hasSuffix("/event/polling") {
+            captureExpect(path.contains("/ver110/") && url.query == "timeout=immediately")
             polls += 1
             if polls == 1 {
                 if case .drainFailure = scenario { return (503, Data()) }

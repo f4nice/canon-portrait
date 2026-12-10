@@ -36,6 +36,10 @@ func run() throws {
     )
     expect(versions == ["ver110", "ver100"])
 
+    let apiList = Data(#"{"ver100":[{"path":"/ccapi/ver100/event/monitoring","get":true},{"path":"/ccapi/ver100/event/polling","get":false}],"ver110":[{"url":"https://camera.invalid/ccapi/ver110/event/polling","get":true,"delete":true}],"ver140":[{"path":"/ccapi/ver140/contents","get":true}]}"#.utf8)
+    expect(CCAPIParsing.eventPollingVersions(in: apiList) == ["ver110"])
+    expect(CCAPIParsing.eventPollingVersions(in: Data(#"{"value":"No list of APIs"}"#.utf8)).isEmpty)
+
     let setting = try CCAPIParsing.setting(
         from: Data(#"{"value":"+0.0","ability":["+0.0","+1/3"]}"#.utf8)
     )

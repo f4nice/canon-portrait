@@ -2,6 +2,22 @@ import Foundation
 
 /// Tolerant readers for the public CCAPI JSON shape. Cameras vary between `url` and `path`, and between string and number values.
 enum CCAPIParsing {
+    /// Versions whose API list names the event polling resource with GET, newest first. The list comes from
+    /// `/ccapi` or, on bodies that answer it with a short message, from `/ccapi/ver100/topurlfordev`.
+    static func eventPollingVersions(in data: Data) -> [String] {
+        guard let list = jsonObject(from: data) as? [String: Any] else { return [] }
+        var found: [String] = []
+        for (key, value) in list {
+            guard let version = versionTokens(in: key).first, let entries = value as? [[String: Any]] else { continue }
+            let listed = entries.contains { entry in
+                let path = (entry["path"] as? String) ?? (entry["url"] as? String) ?? ""
+                return path.hasSuffix("/event/polling") && (entry["get"] as? Bool ?? true)
+            }
+            if listed, !found.contains(version) { found.append(version) }
+        }
+        return found.sorted { versionRank($0) > versionRank($1) }
+    }
+
     static func versions(in data: Data) -> [String] {
         guard let json = jsonObject(from: data) else {
             return versionTokens(in: String(data: data, encoding: .utf8) ?? "")

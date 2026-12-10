@@ -348,17 +348,19 @@ actor CCAPIClient {
 
     private func pollAdded() async throws -> [String] {
         if eventRouteMissing { throw CCAPIError.eventPollingUnavailable }
-        // The advertised versions first, as before. Then the same resource without the query, and the later
-        // versions, where the published list replaces `continue` with `timeout`.
-        var candidates: [(version: String, query: [URLQueryItem])] = versions.map {
-            ($0, [URLQueryItem(name: "continue", value: "off")])
+        var candidates: [(version: String, query: [URLQueryItem])] = []
+        if let eventRoute {
+            candidates = [eventRoute]
+        } else {
+            // Canon's reference gives polling a `timeout` from ver110 on and the older `continue` on ver100; the
+            // R5 Mark II table lists polling under ver110 only. Versions the camera's own list names go first.
+            let listed = await listedEventVersions()
+            for version in listed + ["ver110", "ver100"] where !candidates.contains(where: { $0.version == version }) {
+                let query = version == "ver100" ? URLQueryItem(name: "continue", value: "off")
+                                                : URLQueryItem(name: "timeout", value: "immediately")
+                candidates.append((version, [query]))
+            }
         }
-        candidates.append(("ver100", []))
-        for version in ["ver110", "ver120", "ver130", "ver140"] {
-            candidates.append((version, [URLQueryItem(name: "timeout", value: "immediately")]))
-        }
-        candidates.append(("ver110", []))
-        if let eventRoute { candidates = [eventRoute] }
         var lastError: CCAPIError = .unexpectedResponse
         for candidate in candidates {
             let path = "/ccapi/\(candidate.version)/event/polling"
@@ -391,6 +393,28 @@ actor CCAPIClient {
             throw CCAPIError.eventPollingUnavailable
         }
         throw lastError
+    }
+
+    /// Bodies that answer `/ccapi` with a short message publish their API list at `topurlfordev` instead.
+    /// Read once, when the polling route is not yet known; a failure only leaves the default order.
+    private func listedEventVersions() async -> [String] {
+        let path = "/ccapi/ver100/topurlfordev"
+        var status = 0
+        var bytes = 0
+        var listed: [String] = []
+        do {
+            let result = try await send(path: path, method: "GET", body: nil, timeout: 8)
+            status = result.status
+            bytes = result.data.count
+            listed = CCAPIParsing.eventPollingVersions(in: result.data)
+        } catch let error as CCAPIError {
+            if case .requestFailed(let code, _) = error { status = code }
+        } catch {}
+        #if DEBUG && canImport(Security)
+        (session.delegate as? CCAPISessionDelegate)?.trace?.event(
+            "event-list", ["path": path, "status": status, "responseBytes": bytes, "pollingVersions": listed])
+        #endif
+        return listed
     }
 
     private func noteEventRoute(_ path: String, _ query: [URLQueryItem], status: Int) {

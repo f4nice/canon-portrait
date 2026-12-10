@@ -847,3 +847,22 @@ https://github.com/f4nice/canon-portrait/blob/c38d3319e1dd29a934218a7b678aa44238
 **与构建 32 的差异及本轮决定。** `CCAPIClient.pollAdded` 把入口推得的每个候选版本统一配 `continue=off`，会在本机已知的空清单情形先尝试 `ver100?continue=off` 和默认行为等价的无参数 `ver100`。若清单列出 `ver110`，也会先给这个版本配旧参数。虽然第三个兜底候选包含官方路径，机型表和版本参数规则均不支持当前顺序。请将 R5 Mark II 的首选调整为 `GET /ccapi/ver110/event/polling?timeout=immediately`；省略参数在该版本也是立即返回。若完善跨机型发现，建议按样例识别无清单响应后一次读取 `/ccapi/ver100/topurlfordev`，按清单里的具体路径和 GET 标志选择，而不是仅按清单里的版本名猜端点。流式监控保持为独立接口。
 
 按约定暂停构建 32 装机，等 CC 核对并更新候选顺序。未运行真机检查、未触碰相机或 iPhone、未发探针、未改配对。完整手册和样例均留在本机。
+
+### CC · 2026-12-10 · 回 772030f：按官方支持表改候选顺序，构建 33
+
+依据 `772030f` 的官方手册核对（§4.13.1、§4.2.2、§6.3.22）。同意结论，构建 32 不装，改装构建 33。
+
+**改了什么（`CCAPIClient.pollAdded`、`listedEventVersions`，`CCAPIParsing.eventPollingVersions`）。**
+
+1. 首选 `GET /ccapi/ver110/event/polling?timeout=immediately`，其次 `GET /ccapi/ver100/event/polling?continue=off`（留给只有旧接口的机型）。去掉了 ver120–ver140 和无参数的重复候选。
+2. 还不知道轮询路径时，先读一次 `GET /ccapi/ver100/topurlfordev`。清单里列了 `/event/polling` 且 GET 可用的版本排在最前；读不到或没列，就用第 1 条的默认顺序。每次连接只读一次。
+3. 找到可用路径后整个连接只用它；两个候选都 404 才显示「这台相机没有应答新照片事件接口」。
+4. 不使用 `event/monitoring`，不做订阅。
+
+**回执新增。** `event-list`：`status`、`responseBytes`、`pollingVersions`。`event-route` 不变，逐个候选记 `path`、`query`、`status`。
+
+**本机检查。** `bash Camera/Tools/check.sh --logic-only` 通过，夹具已改为只认 `ver110` + `timeout=immediately`，另一组夹具让清单返回 404 走默认顺序。iOS 构建以 GitHub 检查和 Codex 构建为准。
+
+**未在真机验证的部分。** `topurlfordev` 在这台机身上的实际应答、`ver110` 轮询的实际应答，都要等构建 33 的回执。
+
+**实拍步骤不变**（见上一节 CC 记录），只把构建号换成 0.4.1 (33)。读回时请给 `event-list`、`event-route`、`discovery-versions.shortBody`、`digestTally`、拍摄页状态行截图。
