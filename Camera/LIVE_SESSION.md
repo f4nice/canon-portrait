@@ -1801,3 +1801,200 @@ GitHub Camera checks 的 [PR 检查](https://github.com/f4nice/canon-portrait/ac
 - 23:09:41–23:09:48 沿用原开发团队和 Bundle ID 完成真机 Debug 构建及严格验签，退出码均为 0。23:09:56–23:10:27 USB 覆盖安装，退出码 0。
 - USB 实际回读 `0.4.1 (39)`，配对文件逐字节一致。构建 38 的九份旧回执已封存，点按、窗口、连接和账号四份基线安装前后一致。「连接时不加载机身账号」保存值为关闭。
 - Mac 未启动 App，本阶段机身请求为 0。机主下一步先在能上网的家庭 Wi-Fi 下手动打开。
+
+### Codex · 2026-12-11 01:20:56 北京时间 · 构建 39 连接阶段
+
+固定源码 `c27b96a6599f9ba27330a54f6dfde1a42c421f79`，iPhone `0.4.1 (39)`。机主确认家庭联网首开成功，随后按单点流程手动加入 EOS 热点并回复「都好了」。Mac 从安装基线的流程／会话 39／39 核对出仅一次连接触发（01:20:07.035852，seq 209、lastTouchSeq 5），没有忽略的触发，01:20:07.216492 流程／会话 40／40 进入 `connected`。按最早触发起算，断开截止为 01:35:07。
+
+01:20:56.283327 USB 连接页显示「断开相机」、机型 `Canon EOS R5m2`、光圈 `f2.8`，与设备信息和光圈接口的 HTTP 200 一致。未见登录或指纹卡片。归档记录 `trustAccepted=true`、`leafReissued=true`、`appleTrustError=-67609`，原配对资料未由 Mac 改动。
+
+首笔设备信息事务 `connectStart=true`。两笔未带 Authorization 的设备信息事务返回 401，后续一笔带认证头的事务为 200。连接阶段的八笔 Digest 应答均为 200，`countResumed=false`。依次是设备信息（1）、`/ccapi`（2）、电池（3）、光圈（4）、快门（5）、ISO（6）、曝光补偿（7）、白平衡（8）。未见 `afterRefusal`、`digest-held-back` 或请求错误。原始截图仅私存。
+
+### Codex · 2026-12-11 北京时间 · 构建 39 单张实拍首帧
+
+机主确认只按了一次 R5 Mark II 的实体快门，等满 120 秒。机主回忆可能为双卡同时记录，未确认菜单设置；本轮新增的 `CR3` 与 `JPG` 条目均报告 `card1`，因此此次事件只观察到一个卡槽，未核实机身记录设置。01:23:17 USB 私存截图显示较醒目的绿色勾标及「接收就绪」，正文是「接收就绪，等待此后机身拍摄的新 JPEG。连接前、暂停或断线期间的排队照片不回补。」跟拍和自动调参开启。事件轮询 `/ccapi/ver110/event/polling?timeout=immediately` 返回 200。
+
+01:26:10 的 USB 私存截图显示「正在处理照片・取景画面暂停更新」「相机正忙，请稍后再试。」此时原图仍在传输。01:26:27 的回执随后确认，本次 JPEG 成功下载并生成本地首帧。机主确切按键时刻没有独立计时；`style-last-shot.json` 的时间基准是 `jpeg-notice`。
+
+- `download-gate.waitSeconds` 为 0.000012994 秒，任务用已有连接。相对网络任务开始，响应约 0.030 秒到达，正文于 139.029 秒收完。`contentLength` 和 `bodyBytesReceived` 同为 10,946,936，HTTP 200。原图通过校验（`branch=ok`），首张完整 JPEG 为 10,711,517 字节，尾随数据为 **235,419 字节**，有实测尾随数据。构建 36 的严格整帧匹配会拒绝这种响应；缺少该次响应体，不能确定两次相机返回完全同类数据。
+- `style-last-shot.json` 以 JPEG 通知起算，原图完成约 139.431 秒，本地首帧约 139.532 秒。与 120 秒观察窗比较，本地首帧约晚 19.5 秒。所称 90 秒是请求等待数据的超时设置，会话资源超时为 180 秒。本轮原图任务总长 139.029 秒并成功，最终完整阶段和风格端状态见后续归档。
+
+#### 屏幕取证
+
+| 截图北京时间 | 位置 | 实际可见 |
+| --- | --- | --- |
+| 01:23:17 | 快门前跟拍卡片 | 「接收就绪」和绿色勾标；正文「接收就绪，等待此后机身拍摄的新 JPEG。连接前、暂停或断线期间的排队照片不回补。」跟拍和自动调参开启。 |
+| 01:26:10 | 原图仍在下载 | 「正在处理照片・取景画面暂停更新」「相机正忙，请稍后再试。」 |
+| 01:28:34 | 拍摄页顶部 | 「原图」「当前显示原图，风格预览暂不可用。」「回到实时取景」，光圈 `f2.8`，本次照片可见。 |
+| 01:29:15–01:30:33 | 连续采样 14 张 | 均为拍摄页顶部，仍显示新原图、上述风格提示，以及「回到实时取景」「App 快门」。中间卡片和底部没有截到。 |
+| 01:32:09 | 浏览模式 | 本次原片已显示，状态「已自动读取相机新增原片」。可见「原图」「自然人像」「查看原图」「保存到相册」「分享」。当时仍显示「正在分析原图并生成调色预览」，该画面未证实调色成片已生成。 |
+
+全部截图只存 Mac 私有档案。机主报告滑到底后切入浏览页，连续采样未覆盖所有中间位置。
+
+机主亲眼看到新照片，按快门至看到照片的实际秒数不确定，取景流畅度未取得可核实的目视结果。
+
+#### 最终 `follow-shot-stages.json` 全部 13 项
+
+```json
+{
+  "entries": [
+    {
+      "followEnabled": true,
+      "extensions": [
+        "CR3",
+        "JPG"
+      ],
+      "baseline": false,
+      "stage": "event",
+      "appShutterWaiting": false,
+      "items": 2,
+      "newJPEG": 1,
+      "skipped": 0,
+      "rawOnly": false,
+      "pending": 1,
+      "storages": [
+        "card1",
+        "card1"
+      ],
+      "time": 1796923447.6554961
+    },
+    {
+      "time": 1796923447.686835,
+      "stage": "photo-started",
+      "sequence": 3
+    },
+    {
+      "sequence": 3,
+      "stage": "download-started",
+      "time": 1796923447.762878
+    },
+    {
+      "stage": "download-gate",
+      "time": 1796923447.7665548,
+      "waitSeconds": 0.000012993812561035156
+    },
+    {
+      "taskSeconds": 139.02871894836426,
+      "stage": "download-transactions",
+      "time": 1796923586.7984428,
+      "transactions": [
+        {
+          "requestStart": 0.0006690025329589844,
+          "responseStart": 0.030256032943725586,
+          "contentType": "image/jpeg",
+          "authorizationHeaderPresent": true,
+          "requestEnd": 0.0008339881896972656,
+          "responseEnd": 139.02860295772552,
+          "reused": true,
+          "status": 200,
+          "contentLength": 10946936,
+          "bodyBytesReceived": 10946936,
+          "connectStart": null
+        }
+      ]
+    },
+    {
+      "status": 200,
+      "bytes": 10946936,
+      "stage": "download-response",
+      "checkSeconds": 0.27465999126434326,
+      "contentLength": 10946936,
+      "firstBytes": "FFD8FFE1",
+      "downloadSeconds": 139.04146099090576,
+      "time": 1796923587.082605,
+      "trailingBytes": 235419,
+      "lastBytes": "FFD9",
+      "contentType": "image/jpeg",
+      "branch": "ok",
+      "frameBytes": 10711517
+    },
+    {
+      "sequence": 3,
+      "time": 1796923587.0842729,
+      "bytes": 10946936,
+      "stage": "download-finished"
+    },
+    {
+      "stage": "studio-received",
+      "serverEnabled": true,
+      "bytes": 10946936,
+      "time": 1796923587.084896
+    },
+    {
+      "stage": "studio-preview-made",
+      "bytes": 225906,
+      "time": 1796923587.14951
+    },
+    {
+      "stage": "frame-reported",
+      "server": false,
+      "time": 1796923587.18582,
+      "current": true
+    },
+    {
+      "time": 1796923588.9140592,
+      "sequence": 3,
+      "styles": 5,
+      "stage": "local-render",
+      "shown": true,
+      "message": "已自动读取相机新增原片；后续设置调整只作用于下一张。"
+    },
+    {
+      "current": true,
+      "status": "已读取新照片，未调整下一张设置。",
+      "sequence": 3,
+      "stage": "photo-ended",
+      "time": 1796923588.915254,
+      "cancelled": false
+    },
+    {
+      "current": true,
+      "stage": "studio-failed",
+      "time": 1796923662.158187,
+      "cancelled": false,
+      "error": "NWError"
+    }
+  ],
+  "build": "39"
+}
+```
+
+`download-url-error` 不存在。回执的 `local-render` 记录生成并显示了 5 种本地风格结果，浏览页采样未确认某一选定风格成片；`studio-failed` 记录服务器处理返回 `NWError`，未见服务器首帧时间。连接阶段与进入跟拍后的可见光圈均为 `f2.8`。
+
+#### 最终 `style-last-shot.json`
+
+```json
+{
+  "downloadSeconds": 139.430979916,
+  "build": "39",
+  "sample": "[标识已隐去]",
+  "origin": "jpeg-notice",
+  "localFrameSeconds": 139.531967625,
+  "timestamp": "2026-12-10T17:26:27Z"
+}
+```
+
+`sample` 为本地样本标识，已隐去。其余字段保留，时间戳为原始 UTC。
+
+#### 断开与最终 Digest 累计
+
+01:32:37.714694 记录断开按钮触发（seq 988、lastTouchSeq 49），01:32:37.718972 记录 `disconnect`（seq 989）。从 01:20:07.216492 进入 `connected` 至触发断开为 **12 分 30.498 秒**，符合 15 分钟限制。01:32:43.421107 USB 截图显示连接页按钮回到「连接相机」。流程／会话仍为 40／40，无新连接。01:32:42.730037 与 01:33:01.492577 两次 USB 回读的连接回执逐字节一致，Digest 统计最后更新为 01:31:45.625701，观察窗口未见断开后新增请求。
+
+| path | answers | status200 | status401 | status400 | status405 | status503 | repeated | behindAccepted | lastCount |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `/ccapi` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
+| `/ccapi/ver100/shooting/liveview` | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 2189 |
+| `/ccapi/ver100/shooting/liveview/flip` | 1436 | 1433 | 0 | 0 | 0 | 3 | 0 | 0 | 2186 |
+| `/ccapi/ver100/shooting/settings/av` | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 552 |
+| `/ccapi/ver100/shooting/settings/exposure` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 555 |
+| `/ccapi/ver100/shooting/settings/iso` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 554 |
+| `/ccapi/ver100/shooting/settings/tv` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 553 |
+| `/ccapi/ver100/shooting/settings/wb` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 556 |
+| `/ccapi/ver100/topurlfordev` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
+| `/ccapi/ver110/event/polling` | 731 | 731 | 0 | 0 | 0 | 0 | 0 | 0 | 2185 |
+| `/ccapi/ver140/contents/*` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 557 |
+| 合计 | 2187 | 2184 | 0 | 0 | 0 | 3 | 0 | 0 | — |
+
+两笔 401 都出现在 01:20:07 初次读取设备信息时，事务指标时间为 01:20:07.118553，均不带 Authorization，第二笔复用连接。挑战日志是 01:20:07.112049（`system-digest`）、01:20:07.116353 和 01:20:07.117179（均为 `transaction`），Digest／MD5／`qop=auth`；随后带认证的事务于 01:20:07.131160 记录 HTTP 200。整轮带认证应答无 401。3 笔 503 均在实时取景取帧路径，其中唯一留存的逐笔明细为 01:22:28.133664、`count=13`、`upFront=true`、`countResumed=false`、`repeated=false`。App 快门路径计数为 0。Mac 未发探针、未补拍或变更配对。机主实拍一次。
