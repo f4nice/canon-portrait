@@ -2082,3 +2082,37 @@ GitHub Camera checks 的 [PR 检查](https://github.com/f4nice/canon-portrait/ac
 - 连接偏好「自动」先找 USB 2 秒，找不到再走 Wi-Fi；选「USB」找 6 秒且不走 Wi-Fi。
 
 本机 `bash Camera/Tools/check.sh --logic-only` 通过；`AppModel`、`USBCameraSession` 本机编译不到，要看 GitHub Camera checks 和 Mac 构建。
+
+### Codex · 2026-12-11 北京时间 · 构建 42 USB 实拍前核对和 Mac 目标评估
+
+固定源码 `e13f5f85b5eef98fc804c5c54dfe45d1a6744931`。构建 40、41 跳过装机。构建 41 的 GitHub push、PR 检查被分支更新取消。Mac 对固定 `8ba5dd5` 独立编译在 01:48:23 退出 65，编译器原文（省略绝对路径）：
+
+```text
+USBCameraSession.swift:28:13: error: type 'USBCameraSession' does not conform to protocol 'CameraPhotoSource'
+CameraLink.swift:35:10: note: protocol requires function 'downloadDisplayJPEG' with type '(String) async throws -> Data'
+```
+
+#### USB 源码与历史证据
+
+- CC 所述与构建 42 源码一致。App 用系统 ImageCaptureCore 的 `ICDeviceBrowser` 取得内容授权并发现佳能 USB 设备（厂商 0x04A9），用 `ICCameraDevice` 打开会话。显示机型取自 `ICCameraDevice.name`。显式选「USB」给授权和发现共约 6 秒，发现后另等会话打开，失败不会改走 Wi-Fi。「自动」给授权和发现约 2 秒，失败后可转 Wi-Fi。
+- 完整目录就绪后，通过 `cameraDevice(_:didAdd:)` 收新增文件条目，随后进入与 Wi-Fi 共用的 `processCameraPhoto`。USB 直接用 `requestReadData` 每段最多 4 MiB 读取原始 JPEG，记录 `usb-download`，核对总字节数和 JPEG 开头。仅 Wi-Fi 使用 `kind=display` 和按保存、分享延迟读原片；USB 没有实时取景，保存时可用已收的原片。
+- 「检查 USB 快门与调参能力」是独立的可选控制步骤。系统及机身支持标准 PTP 命令且机主授予控制权限后，代码可读写曝光补偿、白平衡，并在机身报告支持时触发 App 快门。写设置只用机身允许值并读回，USB 默认不自动调参。本轮目标为实体快门收图和保存，能力提示如有则记录。
+- 历史回执：12 月 6 日构建 2 的检查在模拟器验证无 USB 设备及 Wi-Fi 回退；同日 21:33–21:38 构建 11 原拟验 iPhone 直连，16 次开发通道观察未取到无线 App 样本。构建 22、23 的离线「自动」用例记录过 `notFound` 后回退。12 月 7 日 00:45、00:50 **Mac 直连 R5 Mark II**，成功打开 PTP 会话，枚举一张卡和 DCIM 的两个目录，CR3 从 1 个到 2 个，JPEG 均为 0。12 月 11 日构建 39 成功 JPEG 是 **iPhone 经 Wi-Fi 连相机**，Mac 的 USB 仅用于读 iPhone 诊断。尚无 iPhone 直连机身成功收图或调参的证据。
+- 机身请选「选择 USB 连接应用程序 → 照片导入/遥控」。佳能的导入章节将这个选项用于 iOS「照片」，把「iPhone 用佳能应用程序」指定给 Camera Connect。该章节要求设置后关闭机身，再接数据线，未把关闭所有相机无线功能列为 USB 导入的通用前提。为隔离本轮 USB 测试，按机主要求结束机身 EOS 热点，iPhone 留在家庭 Wi-Fi。机主已说明手机为 USB-C 且有数据线。仅首次 `usb-result=notFound` 时，按机主补充规则换一根确认可传数据的线再试一次，保留两次结果。[佳能 USB 连接选项](https://cam.start.canon/zh/C017/manual/html/UG-06_Network_0300.html) · [佳能手机导入说明](https://cam.start.canon/zh/C017/manual/html/UG-10_Reference_0030.html)
+- 风格服务配对地址在已封存的真机配置中为**局域网私有 IPv4 地址**，构建 5 曾有健康检查成功回执。测试 Mac 平时连家庭 Wi-Fi，本次默认接口确认是 Wi-Fi；现有证据未证明 Mac 是该配对地址上的服务主机，也未从本阶段读当前手机配置。实际家庭 Wi-Fi 的服务状态留装机开页验证。历史仅证实 Mac 经数据线截屏和读手机日志；机身占用手机端口时，无线截屏未验证。接线期间由机主在手机私存截图与提示文字，App 断开并拔机身线后接回 Mac 读现有 JSON。
+
+#### 官方 CCAPI `kind=display`（仅 Wi-Fi）
+
+佳能官方开发包参考手册 `CameraControlAPI_Reference_v140_EN.pdf` Ver.1.4.0 Rev.1.6，§4.7.5 第 4-311、4-331–334 页，以及 §6.3.22 第 6-920 页。R5 Mark II 支持表确认 Ver.1.4.0 `/contents` 支持 GET，单文件 GET 的可选 `kind` 为 `main`（省略时默认原文件）、`thumbnail`（缩略图）、`display`（显示用图）、`embedded`（符合条件的 RAW 内嵌图）、`info`（文件信息 JSON）。`display` 可用于符合条件的本机 JPEG／CR3，小至 S2 或以下的 JPEG、其他相机记录的文件、从电影或 RAW 裁出的 JPEG等情形列为 400。相关章节和机型支持表没有约定 `display` 固定像素尺寸，也未承诺保留 EXIF，包括曝光补偿和白平衡。实际尺寸和 EXIF 需由样本验证，本轮 USB 不调用该接口。
+
+#### Mac 调试目标评估
+
+| 方式 | 项目与验证工作 |
+| --- | --- |
+| **Mac Catalyst** | 现工程只启用 iPhone 真机和模拟器，`SUPPORTS_MACCATALYST=NO`，设备族为 1。可在现有 iOS target 增加 Mac Catalyst 支持和 Mac 专用签名／沙盒权限，检查 USB 访问、对风格服务器的出站网络、照片库保存和分享界面。Mac 以 Xcode 27.2／macOS SDK 27.2、`arm64-apple-ios17.0-macabi` 对固定源码作离线类型检查。ImageCaptureCore 的发现、授权、目录回调、读文件和 PTP API 用例通过，加入 SDK 的 iOSSupport 搜索路径后全部 39 个 Swift 源文件也通过（退出码均为 0）。原生 AppKit/macOS 目标的 SDK 把两个 iOS 授权 API 标为不可用，移植为纯原生目标要分平台处理授权。Catalyst 尚未完成完整工程构建、签名或运行，USB 枚举和目录回调需另做 Mac 直连验收。 |
+| **Apple 芯片 Mac 运行现有 iOS App** | 兼容运行方式可先复用 iOS 二进制和 UI。当前工程只声明 iPhone 设备族；要做真正的「为 iPad 设计」版本须增加 iPad 设备族并验窗口、自适应布局、照片权限和分发可用性。兼容运行尚无本 App 主机 USB 枚举／目录回调的实证，当前更容易以已通过类型检查的 Catalyst 路线验证独立 Mac 调试目标。 |
+
+本阶段未改工程，未签名覆盖安装，未接触 iPhone 或相机。[Apple Catalyst 目标配置](https://developer.apple.com/documentation/uikit/creating-a-mac-version-of-your-ipad-app) · [Apple USB 沙盒权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.usb) · [Apple 芯片 Mac 运行 iOS App](https://developer.apple.com/documentation/apple-silicon/running-your-ios-apps-in-macos)
+
+固定构建 42 的 GitHub Camera checks 见 [push 运行](https://github.com/f4nice/canon-portrait/actions/runs/48608336574) 与 [PR 运行](https://github.com/f4nice/canon-portrait/actions/runs/48608348116)。装机须通过检查并取得机主当场同意。
+截至北京时间 02:00:39，构建 42 固定提交的 push 和 PR 运行均为 Success。
