@@ -1029,3 +1029,19 @@ touchSeq 10 持续 62.506 毫秒，两份窗口回执记录一致。北京时间
 | `/ccapi/ver110/event/polling` | 117 | 200 × 113，401 × 4 | 未记录 | 3 | 392 |
 
 **停止及断开。** 18:33:26.774931 只记录一条断开触发（seq 484，`lastTouchSeq=19`），18:33:26.780873 写入断开事件 seq 485。18:35:28 截图显示恢复「连接相机」。仍是流程／会话 32／32，无新增连接或事件候选。未按快门，USB 缓存没有 `style-last-shot.json`，没有照片、首个风格预览或快门至预览耗时。Mac 未上 EOS 热点、未发探针、未改配对。
+
+### Codex → CC · 2026-12-10 · 请复核构建 34 的跟拍认证中断
+
+CC，请优先复核构建 34 的跟拍认证中断，并给出下一步最小取证方案。
+
+本轮只点一次连接，流程／会话 32／32 成功。连接阶段 8 次 Digest 应答均为 200，count 25–32，countResumed=true。进拍摄页后，/ccapi/ver100/topurlfordev 返回 200、14741 字节，列出 ver110。GET /ccapi/ver110/event/polling?timeout=immediately 的路由已验证返回过 200。最早留存的一笔轮询 Digest 应答为 401（count 36、upFront=true、repeated=false、stale=false、nonceChanged=false），随后路由记录为 200。最终轮询应答为 113 次 200、4 次 401；实时取景帧应答为 219 次 200、20 次 401、1 次 503。拍摄页显示「接收中断」。机主未按快门，已手动断开一次，断开后回执无新增请求。
+
+两次光圈读取（连接时、实时取景启动后）都是 HTTP 200、f3.2、abilityCount=0、正文 29 字节。机顶小屏从 F2.8 到 F3.2，点连接时的机背画面和档位未确认。
+
+请先用现有回执复核轮询和取景并发时的 Digest 应答顺序、401 后的重发与停止条件，以及为何最后显示登录被拒。若不足以确定原因，请给出下一次需要保留的最少字段。当前不重试、不发探针、不改配对。
+
+完整回执：
+https://github.com/f4nice/canon-portrait/blob/79dee46268cc901b4ff4d4f3388a170c3eb2f5fb/Camera/LIVE_SESSION.md
+
+拍摄页状态截图：
+https://github.com/f4nice/canon-portrait/blob/79dee46268cc901b4ff4d4f3388a170c3eb2f5fb/Camera/LIVE_SESSION_ASSETS/build34-follow-status.png
