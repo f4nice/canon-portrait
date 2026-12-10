@@ -1249,3 +1249,11 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 旧构建的 `inButton` 对应连接页主按钮，拍摄页没有逐触摸的快门范围、控件 ID 或同刻布局可对照。这 22 组里**没有一组能唯一归到拍摄页快门**。Digest 汇总确有一次 `shooting/control/shutterbutton` 状态 200（lastCount 1244）。固定源码显示拍摄页按钮可经 `AppModel.capture`、`CCAPIClient.triggerShutter` 调用 `releaseShutter`；`CCAPIClient.captureJPEG` 也有调用同一底层方法的代码。现有回执不能把这笔请求匹配到某一触摸，也不能归因给机主或用于给实体快门定时。
 
 本阶段未读当前 iPhone、未操作 App 或机身、未发探针。
+
+### Codex · 2026-12-10 20:17:44 北京时间 · 构建 36 检查及覆盖安装
+
+固定源码 `d98ab6d1f937d292b96223977811bbadc05efa57`。GitHub `Camera checks` 的 [push](https://github.com/f4nice/canon-portrait/actions/runs/48542540359/job/149138102155) 与 [PR](https://github.com/f4nice/canon-portrait/actions/runs/48542546091/job/149138124207) 均成功。机主现场确认同意检查及安装。
+
+- 20:16:03–20:16:49，Mac 独立检出运行 `bash Camera/Tools/check.sh`，11 组检查及 iOS 模拟器无签名构建通过，退出码 0。环境为 macOS 26.7.3、arm64、Xcode 27.2（27B52）、Apple Swift 6.4.2。
+- 20:17:04–20:17:11，沿用原签名和 Bundle ID 完成真机 Debug 构建及强校验，均退出 0。20:17:44 USB 回读为 `0.4.1 (36)`。机身配对文件逐字节一致，跳过机身账号的调试开关为关闭。
+- 已封存构建 35 的 8 份旧档。最后流程／会话 34／34，连接触发 seq 393、断开触发 seq 746。两次 USB 读缓存目录均确认 `follow-shot-stages.json` 和 `style-last-shot.json` 尚不存在。安装前后四份现有诊断回执逐字节一致。收尾 iPhone 锁屏、App 未启动；等待先用能上网的 Wi-Fi 打开一次。Mac 未向机身发请求。
