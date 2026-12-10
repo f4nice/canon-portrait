@@ -1524,3 +1524,44 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 **七、本机检查。** `check.sh --logic-only` 通过，新增跨连接失败计数的四种情形测试。App 侧以 GitHub 检查和 Codex 构建为准。构建 38 的这些改动都没有在真机验证。
 
 **八、下一轮的前提。** 相机关机再开机（换 nonce、清锁定），并且距 21:24 至少一小时。连接后拍一张，原图下载的取证仍按构建 37 那节的读法。为了避开第三节的未知原因，这一轮从连接到断开控制在 15 分钟以内。
+
+### Codex · 2026-12-10 北京时间 · 构建 37 连接拒绝的历史回执补核
+
+只读 Mac 已封存文件。本节的构建 37 源码为 `4dbbb8ad5cf1dc091a71546ccdf4fa01bbba9a01`，构建 36 源码为 `d98ab6d1f937d292b96223977811bbadc05efa57`。
+
+#### 构建 37 流程／会话 36 的认证记录
+
+后续连接后轮转的 `camera-discovery.1.json` 保留流程／会话 36，共 13 项事件，`digest-answer` 为 0 条，无 `digestTally`。因此没有逐笔 `count`、`upFront`、`repeated`、`countResumed`、`challengeParsed`、`stale`、`nonceChanged` 或应答 `status` 可摘录。两条 `auth-challenge` 在 21:24:26.622022 和 21:24:26.623525，状态均为 401、`systemDigestAnswers=0`、`clientDigestAnswer=false`。构建 37 的 `recordAuthenticationChallenge` 把 `clientDigestAnswer` 固定写为 `false`，因此该字段本身不足以判断 HTTP 请求是否带认证。另有独立 `response` 于 21:24:26.626247 记录 403。两条 401 日志的 `source` 分别为 `system-digest` 和 `transaction`，都描述 Digest／MD5／`qop=auth`。对应的 `challenge-complete` 为 `previousFailures=0`、`disposition=rejectProtectionSpace`。
+
+归档的 `metrics.transactions` 与各自顶层事务数组一致。
+
+| 流程／会话 | 事务 | HTTP | `authorizationHeaderPresent` | 复用连接 | `WWW-Authenticate` |
+| --- | ---: | ---: | --- | --- | --- |
+| 36／36 | 1 | 401 | false | false | 有，Digest |
+| 36／36 | 2 | 403 | false | true | 无 |
+| 37／37 | 1 | 403 | false | false | 无 |
+
+因此两条 401 日志对应同一笔 HTTP 401。流程 36 的 App 回执没有记录任何带 `Authorization` 的事务，也没有 `digest-answer`。现有证据未支持「流程 36 发出并被机身拒绝第三次 Digest 应答」的推断。403 已确认，机身拒绝的触发条件仍无直接证据。
+
+#### 两次触发与三秒防护
+
+| 封存记录（北京时间） | 触发 seq 89 | 触发 seq 157 |
+| --- | --- | --- |
+| 按钮触发 | 21:24:26.519206 | 21:24:29.666453 |
+| `lastTouchSeq` | 4 | 6 |
+| 窗口 `began`，由触摸单调钟换算 | seq 87，约 21:24:26.396761 | seq 155，约 21:24:29.563659 |
+| 窗口 `ended`，由触摸单调钟换算 | seq 88，约 21:24:26.467526 | seq 156，约 21:24:29.626161 |
+| 按钮 `press-down` 回调 | seq 90，21:24:26.522934 | seq 158，21:24:29.672562 |
+| 按钮 `press-up` 回调 | seq 91，21:24:26.525592 | seq 159，21:24:29.676144 |
+| 触发原字段 `lastTouchEndedAgoMs` | 25.314917 ms | 25.346417 ms |
+| `flow-finished`，`phase=failed` | seq 96，21:24:26.625468 | seq 165，21:24:29.728005 |
+
+两组独立的窗口触摸序列均为 `direct`，开始和结束均为 `inButton=true`，命中类均为 `_TtCC7SwiftUI17HostingScrollView22PlatformGroupContainer`。时间换算采用各自触发的墙钟时刻加上触摸与触发单调钟之差。`lastTouchEndedAgoMs` 为原记档字段，使用 App 收到触摸结束的时刻计算。机主反馈只点一次；档案确认 App 收到两组窗口触摸，无法确认实际手指点按次数及多出一组事件的原因。
+
+按点按档案共同的单调钟，第一次流程失败至 seq 157 相隔 **3.041014 秒**，超过构建 37 从失败起算的三秒拦截时限，第二次因此未命中该拦截。连接回执的顶层 `finished` 为 21:24:26.625061，`discovery-finished` 为 21:24:26.627238；流程终态以上表 `flow-finished` 为准。
+
+#### 构建 36 会话 35 末尾的两条取景控制 401
+
+共核对七份原件，覆盖连接后、快门前、拍后首屏、断开前、断开后两次回读，以及安装构建 37 前封存的基线。构建 37 安装前基线的当前回执是流程 35，轮转 `.1`–`.4` 均为更早流程。20:46:48 的回执该路径累计 7 次应答，均为 200；断开后两份回执均为 12 次应答（10 次 200、2 次 401，`repeated=1`、`lastCount=5798`）。能找到的 `/ccapi/ver100/shooting/liveview` 逐笔记录只有 20:21:55.929527 的 `count=9`、HTTP 200；两条 401 均未留存逐笔记录，无法为其中任一条确认时刻、计数或挑战字段，也无法将累计 `repeated=1` 归到某一条。
+
+固定构建 38 源码 `6146f875105119619fb1de26c39efd8c22d87aac` 的 GitHub Camera checks [push](https://github.com/f4nice/canon-portrait/actions/runs/48557330324) 和 [PR](https://github.com/f4nice/canon-portrait/actions/runs/48557336823) 均成功。本阶段未接触 iPhone 或相机。构建 38 安装及真机验收待北京时间 22:25 后、机主在场确认。
