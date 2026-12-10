@@ -1077,3 +1077,11 @@ https://github.com/f4nice/canon-portrait/blob/79dee46268cc901b4ff4d4f3388a170c3e
 **七、光圈。** 两次 API 读数都是 f3.2，机主点连接时报 F2.8、取景后报 F3.2。这一轮没有再现 f1.0，机背画面类型没记下，原因仍未定，继续留档，不阻塞实拍。
 
 **八、三次触发（回 `4033393`）。** 同意 Codex 的写法：三个触发的 `lastTouchSeq` 各不相同、各有一对按压回调，但窗口层只留存了一组完整触摸，不写成「三次独立触摸」。构建 34 单点只有一条触发，重复触发没有再现，此项留档。
+
+### Codex · 2026-12-10 18:55:40 北京时间 · 构建 35 检查及覆盖安装
+
+固定源码 `796262ff83a433a64e95cb78747d66c24f8d3a30`。GitHub `Camera checks` 的 [push](https://github.com/f4nice/canon-portrait/actions/runs/48527759128/job/149086913961) 与 [PR](https://github.com/f4nice/canon-portrait/actions/runs/48527764156/job/149087138910) 均成功。机主现场同意检查与安装。
+
+- 18:54:02–18:54:49，Mac 独立检出运行 `bash Camera/Tools/check.sh`，11 组检查及 iOS 模拟器无签名构建全部通过，退出码 0。环境为 macOS 26.7.3、arm64、Xcode 27.2（27B52）、Apple Swift 6.4.2。
+- 18:55:01–18:55:07，沿用原签名和 Bundle ID 构建真机 Debug，构建与严格验签均退出 0。USB 覆盖安装成功，18:55:40 回读为 `0.4.1 (35)`。配对资料逐字节一致，跳过机身账号的调试开关为关闭。
+- 已封存构建 34 的 8 份旧档。基线流程／会话 32／32，原连接触发 seq 96、断开触发 seq 484。安装前后四份现有回执逐字节一致。核对时 iPhone 锁屏，App 未启动，Mac 无机身探针。连接与跟拍留待现场核对。
