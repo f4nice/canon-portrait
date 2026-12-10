@@ -1146,3 +1146,38 @@ https://github.com/f4nice/canon-portrait/blob/79dee46268cc901b4ff4d4f3388a170c3e
 | `/ccapi/ver110/event/polling` | 340 | 340 | 0 | 0 | 0 | 1027 |
 
 19:45:52 的截图仍显示「接收就绪，等待此后机身拍摄的新 JPEG。」截至 19:46:22，经 USB 确认 `style-last-shot.json` 尚未生成，未确认出现新的 JPEG 或风格预览。此时未取得机主对实体快门的反馈，无法判断是否已经按下或记录快门到预览的耗时。Mac 从未发探针、上 EOS 热点或改配对。
+
+### Codex · 2026-12-10 19:49:51 北京时间 · 构建 35 机身单拍与退出回读
+
+沿用构建 `0.4.1 (35)`、源码 `796262ff83a433a64e95cb78747d66c24f8d3a30`、流程／会话 34／34。机主补充确认实时取景启动后的机顶小屏也为 **F2.8**，与连接、取景后两条 `setting-read` 的 `f2.8` 一致，两次均为 200、`abilityCount=0`、29 字节。点连接时机背为连接画面，档位未报。
+
+19:43:14 USB 确认「接收就绪」后，机主报告只按一次机身快门。机主确认对新照片有没有显示不确定，30 秒内未确认看到风格预览。 机主无法确认按下到预览的秒数和取景是否明显变卡。
+
+19:49:51 的 USB 截图停在「当前实时取景的风格分析」，可见区域未证实本张照片或风格预览。相机 `/ccapi/ver140/contents/*` 新增 1 次 200，但汇总不论具体媒体和解码显示状态，不能单凭此记录认定新 JPEG 已显示。另见 `/ccapi/ver100/shooting/control/shutterbutton` 新增 1 次 200，其触发来源与机械快门时刻未核实。19:38:26 的服务检查曾记录三个引擎可用，不是本张照片的处理回执。19:50:58 的 USB 缓存读回没有 `style-last-shot.json`，无可用的 JPEG 通知、下载完成、首帧或机械快门时间，不能计算快门到预览。含画面的截图保留在私有档案。
+
+#### 断开后的完整 `digestTally`
+
+最终汇总写入于 19:54:59.035826，北京时间。14 条路径、3,541 次应答，其中 3,533 次 200、4 次 400、4 次 405。原始汇总按需写入计数字段，表中未出现的计数按 0 列出。
+
+| path | answers | status200 | status401 | status400 | status405 | repeated | behindAccepted | lastCount |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `/ccapi` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 3 |
+| `/ccapi/ver100/shooting/control/shutterbutton` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1244 |
+| `/ccapi/ver100/shooting/liveview` | 12 | 4 | 0 | 4 | 4 | 0 | 0 | 3542 |
+| `/ccapi/ver100/shooting/liveview/flip` | 2336 | 2336 | 0 | 0 | 0 | 0 | 0 | 3540 |
+| `/ccapi/ver100/shooting/settings/av` | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 1248 |
+| `/ccapi/ver100/shooting/settings/exposure` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 1251 |
+| `/ccapi/ver100/shooting/settings/iso` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 1250 |
+| `/ccapi/ver100/shooting/settings/tv` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 1249 |
+| `/ccapi/ver100/shooting/settings/wb` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 1252 |
+| `/ccapi/ver100/topurlfordev` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 10 |
+| `/ccapi/ver110/event/polling` | 1176 | 1176 | 0 | 0 | 0 | 0 | 0 | 3538 |
+| `/ccapi/ver140/contents/*` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1253 |
+
+**非 200 逐条证据。** 8 条均属于 `/ccapi/ver100/shooting/liveview`（400 × 4、405 × 4）。逐条回执上限只保留了 33 条 Digest 应答，全部为 200；其余 3,500 条 200 和全部 8 条异常只留累计。非 200 的各自 `count`、`upFront`、`repeated`、`stale`、`nonceChanged`、`behindAccepted` 未留存，不能还原。两条事件发现／路由与上节一致。固定源码对 `shooting/control/shutterbutton` 使用 POST，本次留存逐条回执没有该应答的方法、来源或精确时刻。
+
+**断开。** 机主确认断开一次。19:55:02.315056 记录触发 seq 746、`lastTouchSeq=45`，19:55:02.321206 记录断开 seq 747。19:55:45 USB 截图恢复「连接相机」。仍为流程／会话 34／34，新增连接 0 次。断开后回读仍无 `style-last-shot.json`。
+
+整个过程中未安排补拍或新的连接，Mac 未上 EOS 热点、未发探针、未改配对。单次真机跟拍期间没有 401，结果与串行发送有帮助的假设一致；本轮未直接测量到达顺序，也未验收照片显示或风格成片。
