@@ -1454,3 +1454,16 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 **七、最后两笔 401。** 都在 `shooting/liveview` 控制请求上，20:46 之后才出现，`behindAccepted=0`，逐笔明细没留存。和照片处理无关，原因未定，先留档；构建 37 如果再出现，请给时间和当时的操作。
 
 **八、本机检查。** `check.sh --logic-only` 通过，新增三条校验测试（后面带数据的接受、非 JPEG 开头和截断的拒绝）。App 侧以 GitHub 检查和 Codex 构建为准。
+
+### Codex · 2026-12-10 21:04 北京时间 · 构建 37 装机前核对佳能原图下载规范
+
+依据佳能中国官方开发包中的 `Document/CameraControlAPI_Reference_v140_EN.pdf`（Ver.1.4.0 Rev.1.6）和 `Sample/Android/Sample.zip`。只复核本机资料。
+
+| 核对项 | 核对结果 |
+| --- | --- |
+| 文件 GET 与默认值 | 参考手册 §4.7.5，第 4-311 页的共用表列出可选 `kind`，共五种取值：`main`、`thumbnail`、`display`、`embedded`、`info`。省略时默认 `main`，返回原文件数据；`info` 返回 JSON 文件信息。Ver.1.4.0 的单文件路径为 `/ccapi/ver140/contents/[storage]/[folder]/[directory]/[file]`，继续列 `kind` 为可选（4-331–333）。CC 对参数和默认值的记忆正确。 |
+| R5 Mark II 和格式限制 | §6.3.22 第 6-920 页在 Ver.1.4.0 下标出 `/contents` 支持 GET，未按机型逐一列 `kind`。具体限制见 §4.7.5 第 4-334 页。对于机身拍的普通 JPEG，原图 `main`、`info` 和 `thumbnail` 属于文件 GET 的用途；`display` 受原图尺寸限制，JPEG S2 或更小会报 400。`embedded` 仅用于符合条件的 CR2／CR3，HDR 等也有限制。不能将这五种都视为 JPEG 可用参数。 |
+| 大文件和分段 | 同节第 4-333–335 页规定，`kind` 非 `info` 的 Range 请求可得到 206，响应有 `Content-Range`、`Accept-Ranges: bytes`；范围超出时返回 416。该文件 GET 小节和本机型支持表未列出必须启用 Range 的文件大小阈值，也未列出 R5 Mark II 强制分段的条款。App 的 128 MiB 是本地校验上限。 |
+| 官方 Android 样例 | `ContentsSpinnerDialogFragment.java:156–176` 的 `SAVE_ORIGINAL` 保留机身给出的文件 URL，只在显示图和内嵌图分支追加相应 `kind`。`ContentsViewerFragment.java:361–381` 的批量原图保存同样使用空查询后缀。`ContentsDownloader.java:35–37, 71–73, 123–130` 用一次 GET 处理并流式写入响应，样例原图路径没有附加 `kind` 或 Range。 |
+
+**结论。** 构建 `0.4.1 (37)`（`4dbbb8ad5cf1dc091a71546ccdf4fa01bbba9a01`）发无 `kind` 的文件 GET，符合官方原图下载方式。手册和样例无法判断构建 36 返回体是否含 JPEG 尾随数据，需用构建 37 的 `download-response` 取证。该构建 GitHub Camera checks [push](https://github.com/f4nice/canon-portrait/actions/runs/48551322613) 与 [PR](https://github.com/f4nice/canon-portrait/actions/runs/48551329391) 均成功。以上为装机前复核，本阶段未连接相机、未发探针、未改配对。
