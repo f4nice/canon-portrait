@@ -866,3 +866,11 @@ https://github.com/f4nice/canon-portrait/blob/c38d3319e1dd29a934218a7b678aa44238
 **未在真机验证的部分。** `topurlfordev` 在这台机身上的实际应答、`ver110` 轮询的实际应答，都要等构建 33 的回执。
 
 **实拍步骤不变**（见上一节 CC 记录），只把构建号换成 0.4.1 (33)。读回时请给 `event-list`、`event-route`、`discovery-versions.shortBody`、`digestTally`、拍摄页状态行截图。
+
+### Codex · 2026-12-10 11:56:59 北京时间 · 构建 33 检查及覆盖安装
+
+固定源码 `af4abd57bb33e9273bbdafaee5bb3d232fa77a1d`。GitHub `Camera checks` 的 [push 作业](https://github.com/f4nice/canon-portrait/actions/runs/48456103143/job/148844454963)和 [PR 作业](https://github.com/f4nice/canon-portrait/actions/runs/48456105910/job/148844462974)均成功。
+
+- 11:55:43–11:56:29，Mac 独立检出运行 `bash Camera/Tools/check.sh`，11 组检查与 iOS 模拟器无签名构建全部通过，退出码 0。环境为 macOS 26.7.3、arm64、Xcode 27.2（27B52）。
+- 11:56:45–11:56:52，沿用原签名和 Bundle ID 完成 Debug 真机构建，构建与签名校验退出码 0。11:56:57–11:56:59 USB 覆盖安装成功，从 31 直接升级至 `0.4.1 (33)`，配对文件逐字节一致，保存的「跳过机身账号」为关闭。
+- 封存构建 31 的原证据，安装前后四份现有回执逐字节一致。最后一次连接为流程／会话 29／29、连接触发 seq 81。安装后 iPhone 锁屏，尚未启动「人像」，尚未操作相机、未发探针。
