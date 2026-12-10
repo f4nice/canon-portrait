@@ -1257,3 +1257,93 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 - 20:16:03–20:16:49，Mac 独立检出运行 `bash Camera/Tools/check.sh`，11 组检查及 iOS 模拟器无签名构建通过，退出码 0。环境为 macOS 26.7.3、arm64、Xcode 27.2（27B52）、Apple Swift 6.4.2。
 - 20:17:04–20:17:11，沿用原签名和 Bundle ID 完成真机 Debug 构建及强校验，均退出 0。20:17:44 USB 回读为 `0.4.1 (36)`。机身配对文件逐字节一致，跳过机身账号的调试开关为关闭。
 - 已封存构建 35 的 8 份旧档。最后流程／会话 34／34，连接触发 seq 393、断开触发 seq 746。两次 USB 读缓存目录均确认 `follow-shot-stages.json` 和 `style-last-shot.json` 尚不存在。安装前后四份现有诊断回执逐字节一致。收尾 iPhone 锁屏、App 未启动；等待先用能上网的 Wi-Fi 打开一次。Mac 未向机身发请求。
+
+### Codex · 2026-12-10 20:29:07 北京时间 · 构建 36 实拍首屏与新 JPEG 下载失败
+
+固定源码 `d98ab6d1f937d292b96223977811bbadc05efa57`，iPhone `0.4.1 (36)`。机主在能上网的家庭 Wi-Fi 首次打开成功；切到 EOS 后现场确认蓝勾、IP 非 169.254、机背 CCAPI 地址与配对一致，并明确同意单点。20:20:39.680028 仅 1 条连接触发（seq 62、lastTouchSeq 4），流程／会话 35／35。20:20:39.844636 已连接。机型 `Canon EOS R5m2`、接口光圈 `f2.8`，均 HTTP 200。连接阶段 8 笔 Digest 应答均为 200，初次未认证的 Digest 挑战另计。
+
+#### 第 5、7 步截图实际可见文字
+
+| 截图北京时间 | 位置 | 可见文字与图像 |
+| --- | --- | --- |
+| 20:22:34 | 快门前，跟拍卡片 | 「接收就绪，等待此后机身拍摄的新 JPEG。连接前、暂停或断线期间的排队照片不回补。」机身跟拍和自动调参显示开启。此时两份实拍回执均不存在。 |
+| 20:25:26 | 拍摄页首屏 | 「实时取景 · 拍摄模式」「光圈 f2.8」「App 快门」「发送一次快门请求」「服务器与计时」。这一屏未确认新照片或风格预览。 |
+| 20:29:07 | 再次回读，仍是首屏 | 「App快门」下方「发送一次快门请求」，之后可见「服务器与计时」「从相册导入」。同一位置，没有第二屏。 |
+
+第 7 步其余位置尚待机主下滑，未上传任何截图或照片。实体快门的物理时刻、机主肉眼看到预览与否、耗时及取景流畅度均未取得确认。
+
+#### `follow-shot-stages.json` 全部五条
+
+原始 `time` 为 Unix 秒。事件时间约为北京时间 20:24:05.674130；开始下载到失败为 18.665715 秒，此时长不等于实体快门至预览。
+
+```json
+{
+  "build": "36",
+  "entries": [
+    {
+      "stage": "event",
+      "time": 1796905445.67413,
+      "baseline": false,
+      "newJPEG": 1,
+      "items": 2,
+      "skipped": 0,
+      "pending": 1,
+      "rawOnly": false,
+      "followEnabled": true,
+      "appShutterWaiting": false,
+      "extensions": [
+        "CR3",
+        "JPG"
+      ]
+    },
+    {
+      "stage": "photo-started",
+      "time": 1796905445.7079802,
+      "sequence": 3
+    },
+    {
+      "stage": "download-started",
+      "time": 1796905445.779268,
+      "sequence": 3
+    },
+    {
+      "stage": "photo-failed",
+      "time": 1796905464.444983,
+      "sequence": 3,
+      "error": "没有找到可下载的 JPEG。如果相机只保存 RAW，请改成 JPEG 或 RAW+JPEG。"
+    },
+    {
+      "stage": "photo-ended",
+      "time": 1796905464.446547,
+      "sequence": 3,
+      "current": true,
+      "cancelled": false,
+      "status": "这张新增照片未完成处理，不会调整相机。没有找到可下载的 JPEG。如果相机只保存 RAW，请改成 JPEG 或 RAW+JPEG。"
+    }
+  ]
+}
+```
+
+事件同时包含 `CR3` 与 `JPG`，`newJPEG=1`、`rawOnly=false`、`appShutterWaiting=false`。此组回执已确认 App 识别新 JPEG，随后的下载阶段没有到达 `download-finished`，也没有记录预览阶段。汇总虽有一次 `/ccapi/ver140/contents/*` 状态 200，但 App 没有取得符合 JPEG 校验的内容，尚不能据此判断返回的实际格式。提示文案不足以认定机身只保存 RAW。未出现 `app-shutter-requested` 或 `app-shutter-accepted`。`style-last-shot.json` 在快门前和首屏取证均不存在，无字段或可确认的首帧耗时。
+
+#### Digest 累计快照（20:25:27.307867）
+
+| path | answers | status200 | status401 | status400 | status405 | status503 | repeated | behindAccepted | lastCount |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `/ccapi` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
+| `/ccapi/ver100/shooting/liveview` | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 711 |
+| `/ccapi/ver100/shooting/liveview/flip` | 681 | 678 | 0 | 0 | 0 | 3 | 0 | 0 | 1046 |
+| `/ccapi/ver100/shooting/settings/av` | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 704 |
+| `/ccapi/ver100/shooting/settings/exposure` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 707 |
+| `/ccapi/ver100/shooting/settings/iso` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 706 |
+| `/ccapi/ver100/shooting/settings/tv` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 705 |
+| `/ccapi/ver100/shooting/settings/wb` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 708 |
+| `/ccapi/ver100/topurlfordev` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
+| `/ccapi/ver110/event/polling` | 346 | 346 | 0 | 0 | 0 | 0 | 0 | 0 | 1044 |
+| `/ccapi/ver140/contents/*` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 709 |
+
+总计 1,046 笔，1,043 笔 200、3 笔 503。503 全在取景帧 `/ccapi/ver100/shooting/liveview/flip`；留存逐条的一笔为 count 13、upFront=true、repeated=false、countResumed=false，另外两笔仅余累计。实时取景控制 `/ccapi/ver100/shooting/liveview` 3 次均为 200、400／405 为 0；`shooting/control/shutterbutton` 路径计数为 0。跟拍仍用 `ver110/event/polling?timeout=immediately`（200，开发者清单 200、14741 字节、列出 `ver110`）。该汇总为首屏时点，未验证退出和断开后的计数。
+
+尚待机主完成逐屏核对和断开。Mac 未上 EOS 热点、未发探针、未改配对，未安排补拍。
