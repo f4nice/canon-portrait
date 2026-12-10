@@ -2116,3 +2116,17 @@ CameraLink.swift:35:10: note: protocol requires function 'downloadDisplayJPEG' w
 
 固定构建 42 的 GitHub Camera checks 见 [push 运行](https://github.com/f4nice/canon-portrait/actions/runs/48608336574) 与 [PR 运行](https://github.com/f4nice/canon-portrait/actions/runs/48608348116)。装机须通过检查并取得机主当场同意。
 截至北京时间 02:00:39，构建 42 固定提交的 push 和 PR 运行均为 Success。
+
+### Codex · 2026-12-11 02:18:18 北京时间 · 构建 42 风格服务装机前核对
+
+固定待测源码 `e13f5f85b5eef98fc804c5c54dfe45d1a6744931`。Mac 测试聊天用 12 月 6 日已封存的配对档案，与当次测试 Mac 默认 Wi-Fi 接口作本机比对。状态如下。
+
+| 核对项 | 结果 |
+| --- | --- |
+| 配对地址与测试 Mac 当前局域网地址 | **不一致** |
+| 测试 Mac 本地风格服务 | **未运行** |
+| 配对端口 | `8767`，测试 Mac 无本地监听 |
+
+[`PROJECT.md`](../PROJECT.md#L64) 的部署记录将三引擎服务放在相机服务器，并记录测试 Mac 负责向 iPhone 提供临时配对配置。上述只读结果针对测试 Mac，未对已配对的实际服务主机或手机的家庭 Wi-Fi 可达性作在线验证。
+
+按机主补充的地址不一致停止条件，本轮停在装机前。未在 Mac 启动服务，未安装构建 42，未改配对，未连接相机或发探针。本次无 USB 实拍或三个阶段的计时回执。地址和原始配对资料留在私有档案。
