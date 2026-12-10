@@ -970,3 +970,11 @@ touchSeq 10 持续 62.506 毫秒，两份窗口回执记录一致。北京时间
 构建 29 的同进程封存回执显示，00:25:45.320775 的触发 seq 90 对应 `lastTouchSeq=3`，00:26:16.788952 的触发 seq 372 对应 `lastTouchSeq=9`，两者不同。
 
 本阶段未读取当前 iPhone、未操作 App 或相机、未发探针。
+
+### Codex · 2026-12-10 18:21:59 北京时间 · 构建 34 检查与覆盖安装
+
+固定源码 `a3795bd2b85447404866b697bd5941a092792964`。GitHub `Camera checks` 的 [push](https://github.com/f4nice/canon-portrait/actions/runs/48522056245) 与 [PR](https://github.com/f4nice/canon-portrait/actions/runs/48522061464) 均成功。机主在相机旁并同意检查和安装。
+
+- 18:20:24–18:21:11，Mac 独立检出运行 `bash Camera/Tools/check.sh`，11 组检查及无签名 iOS 模拟器构建通过，退出码 0。环境为 macOS 26.7.3、arm64、Xcode 27.2（27B52）、Apple Swift 6.4.2。
+- 沿用原签名和 Bundle ID，18:21:21–18:21:27 完成真机 Debug 构建及严格验签，均退出 0。18:21:59 经 USB 回读为 `0.4.1 (34)`。安装前后配对文件逐字节一致，跳过机身账号开关为关闭。
+- 已封存构建 33 原回执。流程／会话仍为 31／31，原连接 seq 359、断开按钮 seq 485；四份回执安装前后逐字节一致。验读时 iPhone 锁屏，未启动 App。本阶段没有机身请求。
