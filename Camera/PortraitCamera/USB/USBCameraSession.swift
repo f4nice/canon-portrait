@@ -186,6 +186,7 @@ final class USBCameraSession: NSObject, CameraPhotoSource, @preconcurrency ICDev
         guard let file = (camera?.mediaFiles ?? []).compactMap({ $0 as? ICCameraFile }).first(where: { locator($0) == reference }),
               file.fileSize > 0, file.fileSize <= 128 * 1024 * 1024 else { throw USBLinkError.image }
         let size = file.fileSize
+        let started = Date()
         var data = Data()
         while Int64(data.count) < size {
             try checkActive()
@@ -195,6 +196,9 @@ final class USBCameraSession: NSObject, CameraPhotoSource, @preconcurrency ICDev
             data.append(chunk)
         }
         try checkActive()
+        FollowShotReceipt.note("usb-download", ["declaredBytes": size, "bytes": data.count,
+                                                 "seconds": Date().timeIntervalSince(started),
+                                                 "jpegStart": data.starts(with: [0xff, 0xd8])])
         guard data.count == size, data.starts(with: [0xff, 0xd8]) else { throw USBLinkError.image }
         return data
     }

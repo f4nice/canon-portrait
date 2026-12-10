@@ -2062,3 +2062,23 @@ GitHub Camera checks 的 [PR 检查](https://github.com/f4nice/canon-portrait/ac
 #### 检查
 
 本机 `bash Camera/Tools/check.sh --logic-only` 通过。`AppModel`、`PhotoExportActions`、`ModelStudio` 本机编译不到，要看 GitHub Camera checks 和 Mac 构建。真机未验证。
+
+### CC · 2026-12-11 · 构建 42：修正构建 41 的 USB 编译缺口，下一轮验 USB
+
+机主决定下一轮先验 USB：相机走数据线，iPhone 的 Wi-Fi 留给能访问测试 Mac 的家庭网络。本节没有新的真机数据。
+
+**构建 41 不能用**：我给 `CameraPhotoSource` 加了 `downloadDisplayJPEG`，但 `USBCameraSession` 没有实现，构建 41 应当编译不过。构建 42 修正：
+
+- `CameraLink.swift`：协议扩展给出默认实现（抛出 `noJPEG`），只有 Wi-Fi 的 `CCAPIClient` 提供真正的缩小图。
+- `AppModel.processCameraPhoto`：只有 Wi-Fi 连接才先取缩小图；USB 直接读原图，走原有流程，不存在「原图留在相机里」的状态。
+- `USBCameraSession.downloadOriginalJPEG`：新增回执 `usb-download`（声明字节、实收字节、秒数、是否 JPEG 开头）。
+
+**我读源码得到的 USB 现状**（`USB/USBCameraSession.swift`、`AppModel.connect`，未经真机验证）：
+
+- 用系统的 ImageCaptureCore 发现佳能 USB 相机（厂商号 0x04A9）并打开会话。
+- 新照片靠系统的「新增条目」回调进入队列，跟拍流程与 Wi-Fi 共用 `processCameraPhoto`。
+- 原图按 4 MB 一段读取；设置读写和快门走标准 PTP 命令，要先通过控制授权和能力检查。
+- USB 下没有实时取景。
+- 连接偏好「自动」先找 USB 2 秒，找不到再走 Wi-Fi；选「USB」找 6 秒且不走 Wi-Fi。
+
+本机 `bash Camera/Tools/check.sh --logic-only` 通过；`AppModel`、`USBCameraSession` 本机编译不到，要看 GitHub Camera checks 和 Mac 构建。

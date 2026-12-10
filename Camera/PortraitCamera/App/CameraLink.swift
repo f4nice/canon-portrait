@@ -38,3 +38,8 @@ protocol CameraPhotoSource: Sendable {
     func triggerShutter() async throws
 }
 extension CCAPIClient: CameraPhotoSource {}
+
+extension CameraPhotoSource {
+    /// Only the Wi-Fi link has a reduced copy to offer; over USB the original itself arrives quickly.
+    func downloadDisplayJPEG(_ locator: String) async throws -> Data { throw CCAPIError.noJPEG }
+}

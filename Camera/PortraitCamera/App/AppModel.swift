@@ -865,12 +865,14 @@ final class AppModel {
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
             let filename = CCAPIParsing.filename(ticket.locator)
             // The camera's reduced copy first: over the camera's own Wi-Fi the original takes minutes.
-            FollowShotReceipt.note("display-started", ["sequence": ticket.sequence])
             var display: Data?
-            do {
-                display = try await client.downloadDisplayJPEG(ticket.locator)
-            } catch {
-                FollowShotReceipt.note("display-failed", ["sequence": ticket.sequence, "error": String(describing: error)])
+            if activeLink == .wifi {
+                FollowShotReceipt.note("display-started", ["sequence": ticket.sequence])
+                do {
+                    display = try await client.downloadDisplayJPEG(ticket.locator)
+                } catch {
+                    FollowShotReceipt.note("display-failed", ["sequence": ticket.sequence, "error": String(describing: error)])
+                }
             }
             guard current(ticket, epoch: epoch), !Task.isCancelled else { return }
             if let display {
