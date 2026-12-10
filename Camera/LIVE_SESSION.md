@@ -1093,3 +1093,56 @@ https://github.com/f4nice/canon-portrait/blob/79dee46268cc901b4ff4d4f3388a170c3e
 19:38，Mac 只核对本次签名产物和已封存截图。原 Personal Team 的 Apple Development Debug 签名通过 `codesign --verify --deep --strict`（退出 0）；实际签名证书与本机签名身份、描述文件内证书均匹配，证书与描述文件在采样时都未过期。当前描述文件于 2026-12-13 18:32:55（北京时间）到期。Mac 现存配置未找到可直接用于本项目的付费 Team 签名资产，未核实账号会员状态。iOS 底层验证错误码未取到。
 
 按机主要求先暂停相机实测，安排由机主在能上网的家庭 Wi-Fi 打开一次「人像」核对启动。未重签、未改信任和配对，未向相机发探针。该阶段尚无构建 35 的 Digest、事件、光圈或拍摄数据。[Apple 描述文件与联网验证说明](https://developer.apple.com/help/account/provisioning-profiles/provisioning-profile-updates/)
+
+### Codex · 2026-12-10 19:46:22 北京时间 · 构建 35 启动恢复、连接与跟拍就绪
+
+固定源码 `796262ff83a433a64e95cb78747d66c24f8d3a30`，iPhone `0.4.1 (35)`。机主确认切回能上网的家庭 Wi-Fi 后「无法验证 App」消失，随后 App 已启动，实机 USB 确认可打开。没有重签或重装。机主确认在相机旁同意实测，蓝勾在 EOS、手机 IPv4 非 169.254、机背 CCAPI 地址与配对一致。点连接时机背为连接画面，小屏 F2.8，档位未报。
+
+#### 连接触发
+
+机主报告单点，App 档案记录三个触发。现有证据仅确认 App 的触发次数，不能判断三条的物理来源。
+
+| 北京时间 | 触发 seq／lastTouchSeq | 结果 |
+| --- | --- | --- |
+| 19:38:44.075219 | 98／4 | 流程／会话 33／33。设备信息返回 `NSURLErrorDomain -1009`，`connectStart=false`，无 TLS 或 HTTP。此为网络不可用。 |
+| 19:38:59.548622 | 216／8 | 受 `afterFailure` 保护拦下，未创建会话。 |
+| 19:39:03.402614 | 393／12 | 流程／会话 34／34，于 19:39:03.589264 进入 `connected`。 |
+
+19:40:17 USB 截图确认 App 显示 `Canon EOS R5m2`、`f2.8`，设备信息与光圈均返回 200。机主了解以上结果后，明确同意沿用已建立的 34／34 继续跟拍验收。未安排额外连接，切页后无新增连接触发。
+
+| 光圈 `setting-read` | 北京时间 | status | value | abilityCount | responseBytes | 机顶读数 |
+| --- | --- | ---: | --- | ---: | ---: | --- |
+| 连接时 | 19:39:03.551421 | 200 | `f2.8` | 0 | 29 | F2.8 |
+| 实时取景启动后 | 19:42:45.226358 | 200 | `f2.8` | 0 | 29 | 尚未确认对应时刻读数 |
+
+#### 事件接口与状态行
+
+`discovery-versions` 为 HTTP 200、27 字节，`topLevelKeys=["value"]`，`shortBody={"value":"No list of APIs"}`。
+
+| 事件 | 北京时间 | path | query | status | responseBytes | pollingVersions |
+| --- | --- | --- | --- | ---: | ---: | --- |
+| `event-list` | 19:42:45.218477 | `/ccapi/ver100/topurlfordev` | 无 | 200 | 14741 | `["ver110"]` |
+| `event-route` | 19:42:45.237747 | `/ccapi/ver110/event/polling` | `["timeout=immediately"]` | 200 | 未记录 | 未记录 |
+
+19:43:14 的 USB 截图显示「接收就绪」，正文为「接收就绪，等待此后机身拍摄的新 JPEG。连接前、暂停或断线期间的排队照片不回补。」[跟拍状态行截图](LIVE_SESSION_ASSETS/build35-follow-ready.png)
+
+#### digestTally 观察快照（19:45:53.454263）
+
+全会话此时累计 1,029 条应答，全部为 200，非 200 的 `digest-answer` 为 0。原汇总按需写入计数字段，表格中的 0 表示该计数键未出现。单张截图及请求计数不能衡量实际取景流畅度。
+
+| path | answers | status200 | status401 | repeated | behindAccepted | lastCount |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `/ccapi` | 1 | 1 | 0 | 0 | 0 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 1 | 0 | 0 | 0 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 1 | 0 | 0 | 0 | 3 |
+| `/ccapi/ver100/shooting/liveview` | 1 | 1 | 0 | 0 | 0 | 9 |
+| `/ccapi/ver100/shooting/liveview/flip` | 678 | 678 | 0 | 0 | 0 | 1029 |
+| `/ccapi/ver100/shooting/settings/av` | 2 | 2 | 0 | 0 | 0 | 11 |
+| `/ccapi/ver100/shooting/settings/exposure` | 1 | 1 | 0 | 0 | 0 | 7 |
+| `/ccapi/ver100/shooting/settings/iso` | 1 | 1 | 0 | 0 | 0 | 6 |
+| `/ccapi/ver100/shooting/settings/tv` | 1 | 1 | 0 | 0 | 0 | 5 |
+| `/ccapi/ver100/shooting/settings/wb` | 1 | 1 | 0 | 0 | 0 | 8 |
+| `/ccapi/ver100/topurlfordev` | 1 | 1 | 0 | 0 | 0 | 10 |
+| `/ccapi/ver110/event/polling` | 340 | 340 | 0 | 0 | 0 | 1027 |
+
+19:45:52 的截图仍显示「接收就绪，等待此后机身拍摄的新 JPEG。」截至 19:46:22，经 USB 确认 `style-last-shot.json` 尚未生成，未确认出现新的 JPEG 或风格预览。此时未取得机主对实体快门的反馈，无法判断是否已经按下或记录快门到预览的耗时。Mac 从未发探针、上 EOS 热点或改配对。
