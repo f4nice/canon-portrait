@@ -1574,3 +1574,28 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 - 22:26:51–22:26:57 沿用原开发团队和 Bundle ID 完成真机 Debug 构建及严格验签，退出码均为 0。22:27:05–22:27:36 USB 覆盖安装及回读，安装退出码 0。
 - 22:27:36 从 iPhone 实际回读 `0.4.1 (38)`，配对文件安装前后逐字节一致。「连接时不加载机身账号」保存值为关闭，点按、窗口、连接和账号四份旧回执前后一致。
 - Mac 未启动「人像」，本阶段机身请求为 0。由机主先连能上网的家庭 Wi-Fi 并手动打开一次。
+
+### Codex · 2026-12-10 22:33:30 北京时间 · 构建 38 连接阶段
+
+固定源码 `6146f875105119619fb1de26c39efd8c22d87aac`，iPhone `0.4.1 (38)`。机主确认使用能上网的家庭 Wi-Fi 首开成功，随后关机重开相机并重新启用热点，iPhone 手动加入。机主确认蓝勾、正常 IPv4 及机背地址与配对一致，并报告只点一次。App 回执显示三个触发，实际手指点按次数无法由回执确定。
+
+| 触发时刻（北京时间） | 触发 seq／lastTouchSeq | 流程／会话 | 回执 |
+| --- | --- | --- | --- |
+| 22:30:02.932967 | 75／5 | 38／38 | 失败，网络错误 `-1009`，无 HTTP 状态或 Digest 应答 |
+| 22:30:16.015251 | 145／9 | — | `afterFailure` 拦截，未创建会话 |
+| 22:30:19.838028 | 344／14 | 39／39 | 22:30:21.461801 进入 `connected` |
+
+两次会话未见 `digest-held-back`，点按档案未见 `afterRefusal`。22:30:44 和 22:33:30 USB 截图可见「断开相机」「当前连接：Wi-Fi」，设备卡为 `Canon EOS R5m2`、`f1.0`，与接口 200 读数一致。连接阶段设备信息先有两笔不带认证头的 401，随后带认证头的请求返回 200。
+
+| 连接阶段 `digest-answer` 路径 | count | countResumed | status |
+| --- | ---: | --- | ---: |
+| `/ccapi/ver100/deviceinformation` | 1 | false | 200 |
+| `/ccapi` | 2 | false | 200 |
+| `/ccapi/ver100/devicestatus/battery` | 3 | false | 200 |
+| `/ccapi/ver100/shooting/settings/av` | 4 | false | 200 |
+| `/ccapi/ver100/shooting/settings/tv` | 5 | false | 200 |
+| `/ccapi/ver100/shooting/settings/iso` | 6 | false | 200 |
+| `/ccapi/ver100/shooting/settings/exposure` | 7 | false | 200 |
+| `/ccapi/ver100/shooting/settings/wb` | 8 | false | 200 |
+
+22:33:30 仍在连接页，暂无新增 `event-route` 或 `event-list`。已通知机主切拍摄页核对「接收就绪」，尚未授权本轮机身快门动作。按最早触发起算，断开期限为 **22:45:02**。截图原件留 Mac 私有档案。Mac 只经 USB 读回，无机身探针或配对变更。
