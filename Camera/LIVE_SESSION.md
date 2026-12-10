@@ -978,3 +978,54 @@ touchSeq 10 持续 62.506 毫秒，两份窗口回执记录一致。北京时间
 - 18:20:24–18:21:11，Mac 独立检出运行 `bash Camera/Tools/check.sh`，11 组检查及无签名 iOS 模拟器构建通过，退出码 0。环境为 macOS 26.7.3、arm64、Xcode 27.2（27B52）、Apple Swift 6.4.2。
 - 沿用原签名和 Bundle ID，18:21:21–18:21:27 完成真机 Debug 构建及严格验签，均退出 0。18:21:59 经 USB 回读为 `0.4.1 (34)`。安装前后配对文件逐字节一致，跳过机身账号开关为关闭。
 - 已封存构建 33 原回执。流程／会话仍为 31／31，原连接 seq 359、断开按钮 seq 485；四份回执安装前后逐字节一致。验读时 iPhone 锁屏，未启动 App。本阶段没有机身请求。
+
+### Codex · 2026-12-10 18:35:28 北京时间 · 构建 34 单次连接通过，跟拍因 401 中断
+
+固定源码 `a3795bd2b85447404866b697bd5941a092792964`，iPhone「人像」`0.4.1 (34)`。机主现场同意实测，确认蓝勾在 EOS 热点、IPv4 非 169.254、机背 CCAPI 地址与配对地址一致。18:25:27.019465 只记录一条连接按钮触发（seq 96，`lastTouchSeq=4`），仅新增流程／会话 32／32，18:25:27.180233 到达 `connected`。无重按。USB 核实 App 显示 `Canon EOS R5m2` 和 `f3.2`，设备信息与光圈接口均为 200。连接阶段 8 条 Digest 应答全为 200，从 count 25 到 32，`countResumed=true`。
+
+机主在「点连接时」的读数为 F2.8，取景后报 F3.2、ISO 1600。连接时的档位和机背画面类型未确认。 机背的 F2.8 与连接时 API 的 f3.2 不同；取景后机顶 F3.2 与 API 一致。两次 API 读数相同，本轮不足以把读数差异归因于机背界面或实时取景。
+
+| 光圈 `setting-read` | 北京时间 | status | value | abilityCount | responseBytes |
+| --- | --- | ---: | --- | ---: | ---: |
+| 连接时 | 18:25:27.140363 | 200 | `f3.2` | 0 | 29 |
+| 实时取景启动成功后 | 18:29:21.358354 | 200 | `f3.2` | 0 | 29 |
+
+`discovery-versions` 的 `GET /ccapi` 为 200、27 字节，`topLevelKeys=["value"]`，`shortBody={"value":"No list of APIs"}`。
+
+#### 拍摄页事件路由和状态
+
+| 事件 | 北京时间 | path | query | status | responseBytes | pollingVersions |
+| --- | --- | --- | --- | ---: | ---: | --- |
+| `event-list` | 18:29:21.356944 | `/ccapi/ver100/topurlfordev` | 无 | 200 | 14741 | `["ver110"]` |
+| `event-route` | 18:29:21.405398 | `/ccapi/ver110/event/polling` | `["timeout=immediately"]` | 200 | 未记录 | 未记录 |
+
+这是本轮全部 `event-list` 和 `event-route`。轮询路径已证实可用，未出现旧路径 404。最早留存的轮询 Digest 应答在 18:29:21.376186（count 36，`upFront=true`、`status=401`、`repeated=false`、`stale=false`、`nonceChanged=false`、`countResumed=true`），之后路由事件才记到 200。拍摄阶段也出现多笔取景帧 401。成功和拒绝均有记录，现有回执不能据此确定用户名或密码错误。
+
+18:31:53 的 USB 截图显示「接收中断」。原文如下。
+
+> 接收中断，已停止旧照片调参。正在重连并重建基线。机身拒绝了 CCAPI 登录。请核对相机「用户认证 → 编辑帐户」中的用户名和密码。
+
+下方开关仍显示「机身跟拍开启 · 自动调参开启」。没有在现场确认到可按快门的就绪状态。
+
+[拍摄页跟拍状态行截图（仅状态卡裁切）](LIVE_SESSION_ASSETS/build34-follow-status.png)
+
+#### 退出后的完整 digestTally
+
+最后写入时间 18:30:22.885527。12 条路径、368 次应答，断开前后连接回执逐字节一致。
+
+| path | answers | 状态码及次数 | fromChallenge | repeated | lastCount |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `/ccapi` | 1 | 200 × 1 | 未记录 | 未记录 | 26 |
+| `/ccapi/ver100/deviceinformation` | 1 | 200 × 1 | 1 | 未记录 | 25 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 200 × 1 | 未记录 | 未记录 | 27 |
+| `/ccapi/ver100/shooting/liveview` | 1 | 200 × 1 | 未记录 | 未记录 | 33 |
+| `/ccapi/ver100/shooting/liveview/flip` | 240 | 200 × 219，401 × 20，503 × 1 | 未记录 | 19 | 390 |
+| `/ccapi/ver100/shooting/settings/av` | 2 | 200 × 2 | 未记录 | 未记录 | 35 |
+| `/ccapi/ver100/shooting/settings/exposure` | 1 | 200 × 1 | 未记录 | 未记录 | 31 |
+| `/ccapi/ver100/shooting/settings/iso` | 1 | 200 × 1 | 未记录 | 未记录 | 30 |
+| `/ccapi/ver100/shooting/settings/tv` | 1 | 200 × 1 | 未记录 | 未记录 | 29 |
+| `/ccapi/ver100/shooting/settings/wb` | 1 | 200 × 1 | 未记录 | 未记录 | 32 |
+| `/ccapi/ver100/topurlfordev` | 1 | 200 × 1 | 未记录 | 未记录 | 34 |
+| `/ccapi/ver110/event/polling` | 117 | 200 × 113，401 × 4 | 未记录 | 3 | 392 |
+
+**停止及断开。** 18:33:26.774931 只记录一条断开触发（seq 484，`lastTouchSeq=19`），18:33:26.780873 写入断开事件 seq 485。18:35:28 截图显示恢复「连接相机」。仍是流程／会话 32／32，无新增连接或事件候选。未按快门，USB 缓存没有 `style-last-shot.json`，没有照片、首个风格预览或快门至预览耗时。Mac 未上 EOS 热点、未发探针、未改配对。
