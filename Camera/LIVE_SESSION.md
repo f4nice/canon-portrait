@@ -1379,3 +1379,36 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 | `/ccapi/ver140/contents/*` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 709 |
 
 共 4,901 笔应答，4,898 笔 HTTP 200、3 笔 HTTP 503，未记应答后 401。三笔 503 都是取景帧接口，留存的逐笔记录为 `/ccapi/ver100/shooting/liveview/flip`、count=13、upFront=true、repeated=false、countResumed=false。实时取景控制 7 次均为 200，400／405 均为 0。App 快门路径未出现。北京时间 20:46:32 仍显示拍摄页，20:46:48 回执未出现新的连接或断开触发，最后一次连接为 seq=62、lastTouchSeq=4。末屏确认后已通知机主回连接页断开一次，当前累计为断开前证据。
+
+### Codex · 2026-12-10 20:53:52 北京时间 · 构建 36 断开与最终回执
+
+固定源码 `d98ab6d1f937d292b96223977811bbadc05efa57`，iPhone `0.4.1 (36)`。机主手点一次「断开相机」。20:52:41.747634 记录按钮触发（seq=498、lastTouchSeq=39），20:52:41.751196 记录 `disconnect`（seq=499），两条事件写入时的 phase 为 `connected`。20:53:25.230039 USB 截图确认连接页显示「已断开。」和「连接相机」。截图只存 Mac 私有档案。
+
+流程／会话仍为 35／35。Digest 最后更新于 20:52:40.670676，早于断开触发；20:53:40.829341 和 20:53:52.834753 两次 USB 回读的连接回执一致，均未见断开后新增请求或连接。全程未重连、补拍或发 Mac 探针。
+
+#### 最终 Digest 累计（20:52:40.670676）
+
+| path | answers | status200 | status401 | status400 | status405 | status503 | repeated | behindAccepted | lastCount |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `/ccapi` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
+| `/ccapi/ver100/shooting/liveview` | 12 | 10 | 2 | 0 | 0 | 0 | 1 | 0 | 5798 |
+| `/ccapi/ver100/shooting/liveview/flip` | 3834 | 3831 | 0 | 0 | 0 | 3 | 0 | 0 | 5791 |
+| `/ccapi/ver100/shooting/settings/av` | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 704 |
+| `/ccapi/ver100/shooting/settings/exposure` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 707 |
+| `/ccapi/ver100/shooting/settings/iso` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 706 |
+| `/ccapi/ver100/shooting/settings/tv` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 705 |
+| `/ccapi/ver100/shooting/settings/wb` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 708 |
+| `/ccapi/ver100/topurlfordev` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
+| `/ccapi/ver110/event/polling` | 1934 | 1934 | 0 | 0 | 0 | 0 | 0 | 0 | 5792 |
+| `/ccapi/ver140/contents/*` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 709 |
+| 合计 | 5796 | 5791 | 2 | 0 | 0 | 3 | 1 | 0 | — |
+
+两笔应答后 401 都在实时取景控制 `/ccapi/ver100/shooting/liveview`，该路径累计 `repeated=1`。20:46:48 快照仍是 0 笔 401，两笔均在此后才进入统计，逐笔记录未留存。三笔 503 都在取景帧 `/ccapi/ver100/shooting/liveview/flip`，唯一留存明细为 `count=13`、`upFront=true`、`repeated=false`、`countResumed=false`，未记录 `stale`、`nonceChanged` 或 `behindAccepted`。取景控制无 400 或 405，App 快门路径为 0 次。
+
+#### JPEG 下载排查交接
+
+`follow-shot-stages.json` 仍与已归档的五条一致。20:24:05 的跟拍事件记录 `extensions=["CR3","JPG"]`、`newJPEG=1`、`rawOnly=false`。随后进入 `download-started`，约 18.67 秒后报 `photo-failed`，没有 `download-finished`、照片渲染或风格预览阶段，最终也无 `style-last-shot.json`。错误原文是「没有找到可下载的 JPEG。如果相机只保存 RAW，请改成 JPEG 或 RAW+JPEG。」留存的内容路径累计有一次 `/ccapi/ver140/contents/*` HTTP 200。回执未记录下载候选路径明细、响应 `Content-Type`、下载字节数、文件完整性校验失败分支，无法确认该 200 的响应体类型。最终取景控制 401 的新增发生在照片处理失败之后。
+
+固定源码中的 [`canonicalContentLocator`](https://github.com/f4nice/canon-portrait/blob/d98ab6d1f937d292b96223977811bbadc05efa57/Camera/PortraitCamera/CCAPI/CCAPIClient.swift#L182) 清除候选 URL 的查询参数，[`downloadJPEG`](https://github.com/f4nice/canon-portrait/blob/d98ab6d1f937d292b96223977811bbadc05efa57/Camera/PortraitCamera/CCAPI/CCAPIClient.swift#L440) 检查定位符扩展名并对无查询参数的 URL 发 GET，随后 [`originalJPEG`](https://github.com/f4nice/canon-portrait/blob/d98ab6d1f937d292b96223977811bbadc05efa57/Camera/PortraitCamera/CCAPI/CCAPIParsing.swift#L144) 检查 128 MiB 上限、起始标记与整文件帧匹配。请 CC 先结合官方 CCAPI 说明核对 ver140 内容下载需要的参数和默认返回格式，并评估补记响应类型、字节数、格式标记是否匹配及失败分支，区分返回其他格式、数据不完整和完整性校验拒绝。现有证据不足以确定具体原因。
