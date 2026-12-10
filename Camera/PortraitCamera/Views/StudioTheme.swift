@@ -10,6 +10,7 @@ enum StudioTheme {
     static let text = adaptive(dark: 0xF4F0E8, light: 0x22252A, contrast: 0xFFFFFF)
     static let secondaryText = adaptive(dark: 0xB5BBC5, light: 0x585F69, contrast: 0xDCE1E8)
     static let accent = adaptive(dark: 0xE8BB73, light: 0x704819, contrast: 0xFFD18F)
+    static let success = adaptive(dark: 0x86E6A6, light: 0x176139, contrast: 0xA8FCC1)
     static let border = secondaryText.opacity(0.32)
     static let cornerRadius: CGFloat = 20
     static let contentMaxWidth: CGFloat = 900

@@ -16,7 +16,7 @@ struct CameraFollowCard: View {
             // One glance: preparing, ready or interrupted. Ready only after an event read has succeeded.
             Label(phase.title, systemImage: phase.symbol)
                 .font(.headline)
-                .foregroundStyle(StudioTheme.text)
+                .foregroundStyle(model.isConnected && model.eventReady ? StudioTheme.success : StudioTheme.text)
                 .symbolRenderingMode(.hierarchical)
                 .padding(.vertical, 10)
                 .padding(.horizontal, 12)
