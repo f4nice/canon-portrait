@@ -1791,3 +1791,13 @@ Mac 用 arm64 iOS 27.2（24B8117）模拟器运行独立小程序。所有组均
 构建 38 的流程／会话 39 从封存回执回读。连接阶段 22:30:21.359360 的 `setting-read` 与取景开启后 22:33:56.343942 的 `sampleApertureOnce` 都是 `/ccapi/ver100/shooting/settings/av`、HTTP 200、`f1.0`。第二条紧随 22:33:56.317640 的取景启动应答，早于 22:36:37 的拍照事件。本阶段未访问 iPhone 或相机。
 
 GitHub Camera checks 的 [PR 检查](https://github.com/f4nice/canon-portrait/actions/runs/48573717170) 已通过。[push 检查](https://github.com/f4nice/canon-portrait/actions/runs/48573706604) 是同一固定提交的另一条运行记录。
+
+### Codex · 2026-12-10 23:10:27 北京时间 · 构建 39 签名覆盖安装
+
+机主现场同意检查通过后安装及单次实拍。固定提交 `c27b96a6599f9ba27330a54f6dfde1a42c421f79` 的 GitHub Camera checks [PR](https://github.com/f4nice/canon-portrait/actions/runs/48573717170) 与 [push](https://github.com/f4nice/canon-portrait/actions/runs/48573706604) 均已通过。
+
+- Mac 独立检出该提交，环境为 macOS 26.7.3（arm64）、Xcode 27.2（27B52）。
+- 23:08:45–23:09:33 运行完整 `bash Camera/Tools/check.sh`，11 组校验和 iOS 模拟器构建通过，退出码 0。
+- 23:09:41–23:09:48 沿用原开发团队和 Bundle ID 完成真机 Debug 构建及严格验签，退出码均为 0。23:09:56–23:10:27 USB 覆盖安装，退出码 0。
+- USB 实际回读 `0.4.1 (39)`，配对文件逐字节一致。构建 38 的九份旧回执已封存，点按、窗口、连接和账号四份基线安装前后一致。「连接时不加载机身账号」保存值为关闭。
+- Mac 未启动 App，本阶段机身请求为 0。机主下一步先在能上网的家庭 Wi-Fi 下手动打开。
