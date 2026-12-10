@@ -1697,3 +1697,33 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 连接阶段读取型号时，22:30:21.266407 的事务指标累计两笔未带认证头的 401，第二笔复用连接；22:30:21.284751 的后续事务带认证头且返回 200。对应三条挑战日志时刻是 22:30:21.256737（`system-digest`）、22:30:21.260119（`transaction`）、22:30:21.262511（`transaction`），均为 Digest／MD5／`qop=auth`。未见带认证应答返回 401。五笔 503 均在实时取景帧路径，留存逐笔明细为 22:33:56.408637、`count=13`、`upFront=true`、`countResumed=false`、`repeated=false`。
 
 22:44:55 与 22:45:09 的 USB 回读之间，Digest 计数仍增加；22:45:09 的截图仍是「拍摄模式」，档案未见断开。已超过本轮从最早触发起设定的 22:45:02 停止时限，已请机主优先手动断开一次。此处为断开前快照，最终断开证据待补。Mac 未发探针、未重连或改配对。
+
+### Codex · 2026-12-10 22:47:25 北京时间 · 构建 38 实拍断开确认及最终回执
+
+机主手点一次「断开相机」。22:46:33.405773 记录按钮触发（seq=539、lastTouchSeq=58），22:46:33.410980 记录 `disconnect`（seq=540）。两条事件写入时的 phase 均为 `connected`。22:46:57.666133 USB 私存截图显示已回到连接页，按钮为「连接相机」。流程／会话仍为 39／39，未见新连接。
+
+按断开按钮触发计，从最早触发起为 16 分 30.473 秒，从进入 `connected` 起为 16 分 11.944 秒。比约定的 22:45:02 时限晚 1 分 31.406 秒，**未满足 15 分钟内断开**。最后一次 Digest 统计更新于 22:46:31.800519。断开后 22:46:58.239957 与 22:47:25.510074 两次 USB 回读的连接回执逐字节一致，观察窗口未见新增请求。
+
+#### 最终 Digest 累计
+
+| path | answers | status200 | status401 | status400 | status405 | status503 | repeated | behindAccepted | lastCount |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `/ccapi` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
+| `/ccapi/ver100/deviceinformation` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| `/ccapi/ver100/devicestatus/battery` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
+| `/ccapi/ver100/shooting/liveview` | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 3634 |
+| `/ccapi/ver100/shooting/liveview/flip` | 2373 | 2368 | 0 | 0 | 0 | 5 | 0 | 0 | 3629 |
+| `/ccapi/ver100/shooting/settings/av` | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 872 |
+| `/ccapi/ver100/shooting/settings/exposure` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 875 |
+| `/ccapi/ver100/shooting/settings/iso` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 874 |
+| `/ccapi/ver100/shooting/settings/tv` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 873 |
+| `/ccapi/ver100/shooting/settings/wb` | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 876 |
+| `/ccapi/ver100/topurlfordev` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
+| `/ccapi/ver110/event/polling` | 1234 | 1234 | 0 | 0 | 0 | 0 | 0 | 0 | 3628 |
+| 合计 | 3629 | 3624 | 0 | 0 | 0 | 5 | 0 | 0 | — |
+
+比 22:45:09 的快照增加 254 笔，均为 HTTP 200。其中实时取景控制 4 笔、取景帧 165 笔、事件轮询 85 笔。最终无带认证应答返回 401，连接之初两笔未带认证头的 401 详见上一节。五笔 503 全在取景帧；留存逐笔的单条记录与上一节一致。App 快门调用仍为 0。实拍阶段文件仍为上一节的六条，`style-last-shot.json` 仍未生成。
+
+22:48:24 在已经断开后，经 USB 补截「浏览模式」。页面显示「还没有照片」，无本次实拍照片或风格预览，下方说明「选一张人像，查看原图风格并比较调色效果。预览图会发给你配对的风格服务器。」，按钮为「从相册导入」。原图私存。此画面为断开后的补充证据。
+
+机主同时要求把「接收就绪」做得醒目。提交 [`66cb56b`](https://github.com/f4nice/canon-portrait/commit/66cb56b016c2829a577ce9a5355b5fddb3144cc5) 将该状态标签改为自适应绿色，已通过 [push 检查](https://github.com/f4nice/canon-portrait/actions/runs/48569826717)。该提交的 [PR 检查](https://github.com/f4nice/canon-portrait/actions/runs/48569840676) 被后续分支更新取消。本轮手机运行的仍是固定源码 `6146f87`，不包含绿色标签。
