@@ -753,7 +753,7 @@ final class AppModel {
         syncFollowCounts()
         if !locators.isEmpty {
             FollowShotReceipt.note("event", [
-                "items": locators.count, "extensions": locators.map { ($0 as NSString).pathExtension.uppercased() },
+                "items": locators.count, "storages": locators.map(Self.storageName), "extensions": locators.map { ($0 as NSString).pathExtension.uppercased() },
                 "baseline": baseline, "newJPEG": update.newJPEGCount, "rawOnly": update.rawOnly,
                 "skipped": update.skippedCount, "pending": followState.pendingCount,
                 "followEnabled": followEnabled, "appShutterWaiting": appCaptureToken != nil])
@@ -1099,6 +1099,13 @@ final class AppModel {
             }
             try? await Task.sleep(for: .milliseconds(200))
         }
+    }
+
+    /// The card a camera file sits on, e.g. `card1`: the path part right after `contents`.
+    private nonisolated static func storageName(_ locator: String) -> String {
+        let parts = locator.split(separator: "/")
+        guard let index = parts.firstIndex(of: "contents"), index + 1 < parts.count else { return "" }
+        return String(parts[index + 1])
     }
 
     private nonisolated static func sample(_ data: Data) async -> LuminanceStats? {

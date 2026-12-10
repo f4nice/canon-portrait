@@ -445,7 +445,9 @@ actor CCAPIClient {
         let started = Date()
         let result: HTTPResult
         do {
-            result = try await send(path: locator, method: "GET", body: nil, timeout: 60)
+            // Not 60: that is URLRequest's own default, and a request left at the default may be held to the
+            // session's 12 seconds without data instead.
+            result = try await send(path: locator, method: "GET", body: nil, timeout: 90)
         } catch {
             FollowShotReceipt.note("download-request-failed", [
                 "error": String(describing: error), "seconds": Date().timeIntervalSince(started)])
@@ -502,6 +504,14 @@ actor CCAPIClient {
         do {
             (data, response) = try await Self.load(request, session: session)
         } catch let error as URLError {
+            if Self.isContentPath(url.path) {
+                let underlying = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError
+                FollowShotReceipt.note("download-url-error", [
+                    "code": error.code.rawValue, "underlyingDomain": underlying?.domain ?? "",
+                    "underlyingCode": underlying?.code ?? 0, "requestTimeout": timeout,
+                    "sessionRequestTimeout": session.configuration.timeoutIntervalForRequest,
+                    "sessionResourceTimeout": session.configuration.timeoutIntervalForResource])
+            }
             throw Self.failure(for: error, session: session)
         } catch is CancellationError {
             throw CCAPIError.cancelled
@@ -519,6 +529,11 @@ actor CCAPIClient {
         return HTTPResult(status: http.statusCode, data: data,
                           contentType: http.value(forHTTPHeaderField: "Content-Type"),
                           contentLength: http.expectedContentLength)
+    }
+
+    /// A stored file on the camera, as opposed to a setting, an event or a live view frame.
+    static func isContentPath(_ path: String) -> Bool {
+        path.contains("/contents/")
     }
 
     private func firstJPEG(path: String, timeout: TimeInterval) async throws -> Data {
@@ -699,8 +714,12 @@ actor CCAPIClient {
         let target = CameraDigestSession.target(of: url)
         // Polling and live view run side by side. Sent together, a later count can reach the camera before an
         // earlier one, and the camera refuses the earlier one; one request at a time keeps the counts in order.
+        let queued = Date()
         await digest.gate.enter()
         defer { digest.gate.leave() }
+        if isContentPath(url.path) {
+            FollowShotReceipt.note("download-gate", ["waitSeconds": Date().timeIntervalSince(queued)])
+        }
         var request = original
         var upFront = true
         var answer = digest.authorization(method: method, target: target)
@@ -786,7 +805,7 @@ actor CCAPIClient {
         configuration.urlCredentialStorage = nil
         configuration.allowsCellularAccess = false
         configuration.timeoutIntervalForRequest = 12
-        configuration.timeoutIntervalForResource = 60
+        configuration.timeoutIntervalForResource = 180
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let delegate = CCAPISessionDelegate()
         #if canImport(Security)
@@ -900,6 +919,24 @@ private final class CCAPISessionDelegate: NSObject, URLSessionTaskDelegate, @unc
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         guard let path = task.originalRequest?.url?.path else { return }
+        if CCAPIClient.isContentPath(path) {
+            // Where a file download stood when it ended: sent or not, headers or not, how much of the body.
+            let start = metrics.taskInterval.start
+            func after(_ date: Date?) -> Any { date.map { $0.timeIntervalSince(start) } ?? NSNull() }
+            FollowShotReceipt.note("download-transactions", [
+                "taskSeconds": metrics.taskInterval.duration,
+                "transactions": metrics.transactionMetrics.map { metric -> [String: Any] in
+                    let response = metric.response as? HTTPURLResponse
+                    return ["reused": metric.isReusedConnection, "connectStart": after(metric.connectStartDate),
+                            "requestStart": after(metric.requestStartDate), "requestEnd": after(metric.requestEndDate),
+                            "responseStart": after(metric.responseStartDate), "responseEnd": after(metric.responseEndDate),
+                            "status": response?.statusCode ?? 0,
+                            "contentType": response?.value(forHTTPHeaderField: "Content-Type") ?? "",
+                            "contentLength": response?.expectedContentLength ?? -1,
+                            "bodyBytesReceived": metric.countOfResponseBodyBytesReceived,
+                            "authorizationHeaderPresent": metric.request.value(forHTTPHeaderField: "Authorization") != nil]
+                }])
+        }
         for metric in metrics.transactionMetrics {
             if let response = metric.response as? HTTPURLResponse, response.statusCode == 401,
                response.value(forHTTPHeaderField: "WWW-Authenticate") != nil {

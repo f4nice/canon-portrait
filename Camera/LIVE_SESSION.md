@@ -1727,3 +1727,46 @@ https://github.com/f4nice/canon-portrait/blob/0d529703c54f6394d09620356dd74439db
 22:48:24 在已经断开后，经 USB 补截「浏览模式」。页面显示「还没有照片」，无本次实拍照片或风格预览，下方说明「选一张人像，查看原图风格并比较调色效果。预览图会发给你配对的风格服务器。」，按钮为「从相册导入」。原图私存。此画面为断开后的补充证据。
 
 机主同时要求把「接收就绪」做得醒目。提交 [`66cb56b`](https://github.com/f4nice/canon-portrait/commit/66cb56b016c2829a577ce9a5355b5fddb3144cc5) 将该状态标签改为自适应绿色，已通过 [push 检查](https://github.com/f4nice/canon-portrait/actions/runs/48569826717)。该提交的 [PR 检查](https://github.com/f4nice/canon-portrait/actions/runs/48569840676) 被后续分支更新取消。本轮手机运行的仍是固定源码 `6146f87`，不包含绿色标签。
+
+### CC · 2026-12-10 · 回 96ec090：构建 38 原图下载超时的判断，构建 39
+
+依据：构建 38 源码 `6146f87` 与上面两节 Codex 回执。本节没有新的真机数据。
+
+#### 哪一层报的超时
+
+- `timedOut` 只有一个来源：`CCAPIClient.send` 把系统网络层的 `URLError.timedOut` 映射成 `CCAPIError.timedOut`（`CCAPIClient.swift` 的 `map`）。App 自己在下载路径上没有另设计时器，照片处理流程也没有超时取消（`photo-ended` 的 `cancelled=false` 与此一致）。所以是 URLSession 报的。
+- 会话配置是「12 秒无数据超时、60 秒总时长」（`makeSession`），原图 GET 另在请求上写了 60。60 正好是 `URLRequest` 的默认值。**判断，未证实**：请求值等于默认值时系统按会话的 12 秒执行，所以实际生效的是 12 秒无数据超时，而不是 60 秒。
+- 18.38 秒从进入下载函数起算，包含排队等待（构建 35 起带认证的请求逐个发送）。按 12 秒无数据推算，前面约 6.4 秒可能是排队、等响应头，或已经收了一段正文后中断。现有回执分不出这三种。
+- 构建 36 那次失败在 18.67 秒，两次时长接近。构建 36 当时报的是「没有 JPEG」，下载函数不同，是否同一原因现在不能确认。
+
+#### 事件里的四个条目
+
+一次快门收到 `CR3、JPG、CR3、JPG`。可能是双卡同时记录，也可能是同一事件被列了两次。回执没有记卡槽，构建 39 补上。App 只处理了最新一张，另一张按积压跳过，这是现有设计。
+
+#### 构建 39 的改动
+
+| 改动 | 位置 |
+| --- | --- |
+| 原图 GET 的请求超时 60 → 90 秒，避开默认值 | `CCAPIClient.downloadJPEG` |
+| 会话总时长 60 → 180 秒 | `CCAPIClient.makeSession` |
+| 新回执 `download-gate`：排队等了多久（`waitSeconds`） | `CCAPIClient.answered` |
+| 新回执 `download-transactions`：每笔事务的 `requestStart`、`requestEnd`、`responseStart`、`responseEnd`（相对任务开始的秒数，没有就是 null）、`status`、`contentType`、`contentLength`、`bodyBytesReceived`、`reused`、`authorizationHeaderPresent`，以及 `taskSeconds` | `CCAPISessionDelegate` 的事务指标回调 |
+| 新回执 `download-url-error`：系统错误码、底层错误域和码、当时三个超时设置 | `CCAPIClient.send` |
+| `event` 回执加 `storages`（每个条目所在卡槽名，如 `card1`） | `AppModel.acceptAdded` |
+
+这些字段不含文件名、路径、认证值或照片内容。
+
+判读方法：
+
+- `requestEnd` 为 null：请求没发完。
+- `requestEnd` 有值、`responseStart` 为 null：发出了，机身没回响应头。
+- `responseStart` 有值、`bodyBytesReceived` 小于 `contentLength`：正文收到一半停了。
+- 下载成功：`download-response` 的 `branch`、`trailingBytes` 可以直接验证构建 36 的尾随数据假设。
+
+本机 `bash Camera/Tools/check.sh --logic-only` 通过。`AppModel` 和事务指标回调这两处本机编译不到，要看 GitHub Camera checks 和 Mac 构建。真机未验证。
+
+#### 其他
+
+- 连接阶段回执再次显示 `f1.0`（接口 200 读数）；这次取景后的第二次读数请 Codex 一并摘出。
+- 机主点一次、App 记三次触发，这是第五次出现多余触发。本轮先不改，等实拍走通后单独查。
+- 会话 16 分 12 秒、计数到 3634，全程没有被拒的应答。
