@@ -85,6 +85,7 @@ enum CCAPIError: Error, Equatable {
     case insecureHTTPBlocked
     case loginRequired
     case cameraTemporarilyRefused
+    case cameraLoginHeldBack
     case unauthorized
     case requestFailed(status: Int, message: String?)
     case notCCAPI
@@ -125,6 +126,8 @@ enum CCAPIError: Error, Equatable {
             return "需要输入机身 CCAPI 账号。"
         case .cameraTemporarilyRefused:
             return "机身暂时拒绝连接，请稍后再试，不要连续点。"
+        case .cameraLoginHeldBack:
+            return "上次连接时机身连续两次拒绝了登录应答，这次没有再发送，以免机身停止应答约一小时。请把相机关机再开机，然后重新连接。"
         case .unauthorized:
             return "机身拒绝了 CCAPI 登录。请核对相机「用户认证 → 编辑帐户」中的用户名和密码。"
         case .requestFailed(let status, let message):

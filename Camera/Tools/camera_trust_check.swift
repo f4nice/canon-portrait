@@ -128,6 +128,31 @@ struct CameraTrustCheck {
         var renewed = parsed
         renewed.nonce = "other"
         precondition(rfc.differs(from: parsed) == false && rfc.differs(from: renewed) == true)
+        // Two refusals on one nonce hold the next session back while the camera still offers that nonce;
+        // a new nonce, as after a power cycle, starts clean, and an accepted answer clears the record.
+        do {
+            let heldSuite = "camera-trust-check-held-\(UUID().uuidString)"
+            let held = UserDefaults(suiteName: heldSuite)!
+            defer { held.removePersistentDomain(forName: heldSuite) }
+            let first = CameraDigestSession(login: mufasa, defaults: held)
+            first.adopt(parsed)
+            precondition(first.authorization(method: "GET", target: "/a") != nil)
+            first.refused()
+            precondition(!first.rejected)
+            first.refused()
+            precondition(first.rejected)
+            let second = CameraDigestSession(login: mufasa, defaults: held)
+            second.adopt(parsed)
+            precondition(second.heldBack && second.authorization(method: "GET", target: "/a") == nil)
+            let third = CameraDigestSession(login: mufasa, defaults: held)
+            third.adopt(renewed)
+            precondition(!third.heldBack && third.authorization(method: "GET", target: "/a")?.count == 1)
+            third.refused()
+            third.accepted(count: 1)
+            let fourth = CameraDigestSession(login: mufasa, defaults: held)
+            fourth.adopt(parsed)
+            precondition(!fourth.heldBack)
+        }
         // The same nonce again keeps counting, in this session and in the next one.
         precondition(rfc.adopt(parsed) == false)
         precondition(rfc.authorization(method: "GET", target: "/", cnonce: "0a4f113b")?.count == 3)

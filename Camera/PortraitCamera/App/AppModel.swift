@@ -148,10 +148,15 @@ final class AppModel {
         addressText = CameraAddress.commonExample
     }
 
+    private var connectRefused = false
+
     func canConnect(_ trigger: CameraConnectTrigger) -> Bool {
         if let reason = connectionGate.connectRejection(at: trigger.uptime, connecting: phase == .connecting,
                                                         capturing: isCapturing) {
             recordRejectedConnection(trigger, reason: reason.rawValue)
+            if reason == .afterRefusal {
+                connectionDetail = "机身刚拒绝过连接。请等一分钟再连；连续被拒三次后机身会停止应答约一小时。"
+            }
             return false
         }
         return true
@@ -167,6 +172,7 @@ final class AppModel {
     func connect(trigger: CameraConnectTrigger) async {
         guard canConnect(trigger) else { return }
         connectionGate.begin(at: ProcessInfo.processInfo.systemUptime)
+        connectRefused = false
         let preference = preferredLink
         pendingCameraPin = nil
         cameraLoginOrigin = nil
@@ -185,7 +191,8 @@ final class AppModel {
         defer {
             let current = requestedConnectionID == connectionID
             if current {
-                connectionGate.finish(at: ProcessInfo.processInfo.systemUptime, failed: phase == .failed)
+                connectionGate.finish(at: ProcessInfo.processInfo.systemUptime, failed: phase == .failed,
+                                      refused: connectRefused)
             }
             #if DEBUG
             if current { activeConnectContext = nil }
@@ -298,6 +305,8 @@ final class AppModel {
                 pendingCameraPin = pin
             }
             let cameraError = error as? CCAPIError
+            connectRefused = cameraError == .unauthorized || cameraError == .cameraTemporarilyRefused
+                || cameraError == .cameraLoginHeldBack
             let needsLogin = cameraError == .unauthorized || cameraError == .loginRequired || error is CameraLoginFailure
             if needsLogin,
                let origin = try? CameraAddress.rootURL(from: addressText),

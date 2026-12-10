@@ -273,7 +273,7 @@ actor CCAPIClient {
 
     private func shouldTryAnotherVersion(_ error: CCAPIError) -> Bool {
         switch error {
-        case .cancelled, .loginRequired, .cameraTemporarilyRefused, .unauthorized, .timedOut, .unreachable,
+        case .cancelled, .loginRequired, .cameraTemporarilyRefused, .cameraLoginHeldBack, .unauthorized, .timedOut, .unreachable,
              .insecureHTTPBlocked, .cameraCertificate, .invalidAddress, .localNetworkDenied, .addressNotPaired,
              .eventPollingBusy, .eventPollingUnavailable, .invalidContentLocator, .settingAcceptedUnconfirmed,
              .settingReadbackMismatch:
@@ -587,6 +587,12 @@ actor CCAPIClient {
         let info = try await perform(session: session, root: root, path: deviceInformationPath, method: "GET", timeout: 18)
         #if canImport(Security)
         let digest = (session.delegate as? CCAPISessionDelegate)?.deviceDigest
+        if info.status == 401, (session.delegate as? CCAPISessionDelegate)?.digest?.heldBack == true {
+            #if DEBUG
+            (session.delegate as? CCAPISessionDelegate)?.trace?.event("digest-held-back", ["path": deviceInformationPath])
+            #endif
+            throw CCAPIError.cameraLoginHeldBack
+        }
         #else
         let digest: (challenged: Bool, answered: Bool)? = nil
         #endif
@@ -734,7 +740,8 @@ actor CCAPIClient {
                 }
             }
             guard http.statusCode == 401, !digest.rejected else { break }
-            if let offered, answer == nil || offered.stale, !adopted {
+            // A different nonce is a new challenge whether or not the camera marks the old one stale.
+            if let offered, answer == nil || offered.stale || digest.differs(from: offered) == true, !adopted {
                 adopted = true
                 upFront = false
                 digest.adopt(offered)

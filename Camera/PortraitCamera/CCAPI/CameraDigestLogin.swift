@@ -370,6 +370,7 @@ final class CameraDigestSession: @unchecked Sendable {
 
     private let defaults: UserDefaults?
     private static let countKey = "camera.digest.lastCount"
+    private static let refusalKey = "camera.digest.refusals"
 
     /// The camera keeps one nonce across connections for a while and refuses a count it has already seen.
     /// The last count is therefore remembered with a hash of its nonce, and picked up again when the camera
@@ -393,8 +394,26 @@ final class CameraDigestSession: @unchecked Sendable {
     var rejected: Bool { lock.withLock { stopped } }
     func reject() { lock.withLock { stopped = true; challenge = nil } }
     /// One refused answer. A second refusal in a row ends answering, below the camera's limit of three.
-    func refused() { lock.withLock { refusals += 1; if refusals >= 2 { stopped = true; challenge = nil } } }
-    func accepted(count: Int = 0) { lock.withLock { refusals = 0; newestAccepted = max(newestAccepted, count) } }
+    /// The camera counts refusals across connections, so the number is kept with the nonce it belongs to.
+    func refused() {
+        lock.withLock {
+            refusals += 1
+            if let challenge {
+                defaults?.set(["nonce": Self.mark(challenge), "count": refusals], forKey: Self.refusalKey)
+            }
+            if refusals >= 2 { stopped = true; challenge = nil }
+        }
+    }
+    func accepted(count: Int = 0) {
+        lock.withLock {
+            if refusals > 0 { defaults?.removeObject(forKey: Self.refusalKey) }
+            refusals = 0
+            newestAccepted = max(newestAccepted, count)
+        }
+    }
+    /// True when this session will not answer because an earlier one was refused twice on the nonce the
+    /// camera is still offering. Turning the camera off and on gives a new nonce.
+    private(set) var heldBack = false
     /// Whether the camera has already accepted a later count than this one: the sign of answers arriving out of order.
     func behindAccepted(_ count: Int) -> Bool { lock.withLock { count < newestAccepted } }
     private var newestAccepted = 0
@@ -429,6 +448,13 @@ final class CameraDigestSession: @unchecked Sendable {
                 // Requests of the earlier session may have been in flight after the last save.
                 count = known ? (saved?["count"] as? Int ?? 0) + 16 : 0
                 resumed = known
+                let earlier = defaults?.dictionary(forKey: Self.refusalKey)
+                if earlier?["nonce"] as? String == Self.mark(next) {
+                    refusals = earlier?["count"] as? Int ?? 0
+                    if refusals >= 2 { stopped = true; heldBack = true; challenge = nil; return changed }
+                } else if challenge == nil {
+                    refusals = 0
+                }
             }
             challenge = next
             return changed

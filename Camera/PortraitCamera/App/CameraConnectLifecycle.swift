@@ -25,15 +25,19 @@ struct CameraConnectContext: Sendable {
 
 struct CameraConnectGate {
     enum Rejection: String {
-        case connecting, capturing, afterFailure, cancellingTooSoon
+        case connecting, capturing, afterFailure, afterRefusal, cancellingTooSoon
     }
 
     private var startedAt: TimeInterval?
     private var failedAt: TimeInterval?
+    private var refusedAt: TimeInterval?
 
     func connectRejection(at time: TimeInterval, connecting: Bool, capturing: Bool) -> Rejection? {
         if connecting { return .connecting }
         if capturing { return .capturing }
+        // The camera shuts out every request after three refused answers; a quick second connection after a
+        // refusal is the easiest way to get there.
+        if let refusedAt, time - refusedAt < 60 { return .afterRefusal }
         if let failedAt, time - failedAt < 3 { return .afterFailure }
         return nil
     }
@@ -43,9 +47,10 @@ struct CameraConnectGate {
         failedAt = nil
     }
 
-    mutating func finish(at time: TimeInterval, failed: Bool) {
+    mutating func finish(at time: TimeInterval, failed: Bool, refused: Bool = false) {
         startedAt = nil
         if failed { failedAt = time }
+        if failed && refused { refusedAt = time }
     }
 
     func cancelRejection(at time: TimeInterval, connecting: Bool) -> Rejection? {
