@@ -2154,3 +2154,9 @@ CameraLink.swift:35:10: note: protocol requires function 'downloadDisplayJPEG' w
 iPhone 仍接测试 Mac，未接相机。机主在家庭 Wi-Fi 下打开 `0.4.1 (42)`，手动点一次「检查连接」。22:59:03 经 USB 私存截图，状态行原文为「服务器已连接 · 3/3 个引擎就绪」。
 
 同秒 回读 确认 `style-connection.json` 生成于 22:58:22，晚于本轮覆盖安装。结果为 `connected=true`，`engines` 共 3 个且全部可用。`errorCode`、`domain` 均未记录。本次验收服务连接与引擎就绪；实际相机照片的服务端风格首帧留作实拍验收。Mac 未代点、发探针或改配对。已通知机主可改接相机的 USB-C 数据线，iPhone 保持家庭 Wi-Fi。
+
+### Codex · 2026-12-11 23:06 北京时间 · 构建 42 USB 首次连接未发现相机
+
+机主报告 R5 Mark II 经 USB-C 直连 iPhone，手机保留家庭 Wi-Fi，在「人像」选 USB，只点一次「连接相机」。机主提交的两张现场照片可见 App 显示「连接未完成」，提示原文为「未发现佳能 USB 相机。请用数据线直连，开机并选择『照片导入/遥控』。」机背照片可见电池与电脑图标。图片不入仓库。本次先以画面确认失败类型，尚未读到本次 `usb-start`、`usb-authorization`、`usb-result` 原始回执，USB 线材、系统枚举与 App 发现中何处失败仍待查。
+
+按机主事先授权，仅在此失败情形下告知机主换一根确认可传数据的 USB-C 线，核对机身「照片导入/遥控」，选择 USB 后再点一次。若仍未发现或出现其他失败则停止，待手机接回 Mac 后收集两次回执。本阶段未实拍、未改配对、Mac 未发探针。
