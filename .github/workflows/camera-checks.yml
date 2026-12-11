@@ -1,0 +1,38 @@
+name: Camera checks
+
+on:
+  pull_request:
+    paths:
+      - 'Camera/**'
+      - '.github/workflows/camera-checks.yml'
+  push:
+    paths:
+      - 'Camera/**'
+      - '.github/workflows/camera-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: camera-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Swift checks and iOS Simulator build
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show Xcode and Swift versions
+        run: |
+          xcodebuild -version
+          xcrun swiftc --version
+      - name: Run regressions and build the simulator app
+        run: bash Camera/Tools/check.sh

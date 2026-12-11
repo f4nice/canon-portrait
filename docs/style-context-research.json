@@ -1,0 +1,83 @@
+{
+  "schema": "portrait-camera-style-context-research/v1",
+  "checked_on": "2026-12-06",
+  "status": "RESEARCH_AND_REQUIREMENTS_ONLY",
+  "feature": {
+    "name": "情况说明",
+    "inputs": ["用户中文目标风格", "可选风格标签", "可选参考照片", "本次原片与拍摄设置"],
+    "outputs": ["可核对的画面特征", "风格候选与依据或不确定", "与目标的差距", "下一张拍摄与本张后期各自的行动"],
+    "boundaries": [
+      "主体内容与摄影风格分别评估",
+      "有意暗调或低饱和不自动作为缺陷纠正",
+      "图文相似度不冒充已校准准确率",
+      "风格模型分数不直接转成机身参数",
+      "先用授权样片校准，再验证中文与iPhone性能"
+    ]
+  },
+  "candidates": [
+    {
+      "project": "Irodori / image_editing",
+      "url": "https://github.com/kyleyhw/image_editing",
+      "reviewed_commit": "cd35ad2bb4d79df0c9cff05f0aeabe6a9b127c39",
+      "fit": "参考图或目标外观转为可解释曲线、颜色矩阵和LUT；借鉴工作流与原片保护",
+      "platform": "Python与浏览器，非原生iOS相机App",
+      "license_screening": "代码MIT；预训练pack、数据和可选分割模型各有条款，不能整体视为可商用资产",
+      "decision": "WORKFLOW_REFERENCE_NO_ASSET_IMPORT",
+      "sources": [
+        "https://github.com/kyleyhw/image_editing/blob/master/README.md",
+        "https://github.com/kyleyhw/image_editing/blob/master/LICENSE",
+        "https://github.com/kyleyhw/image_editing/blob/master/docs/user_guide.md"
+      ]
+    },
+    {
+      "project": "CLIPtone",
+      "url": "https://github.com/hmin970922/CLIPtone",
+      "reviewed_commit": "128a4ef5032df9b7ad81eb4411f7ca874caba76a",
+      "fit": "文字驱动全局摄影色调与3D-LUT变换，非风格分类器",
+      "platform": "PyTorch/CUDA研究实现，未提供原生iOS部署包",
+      "license_screening": "本次根目录和GitHub许可元数据未找到明确代码及权重分发授权",
+      "decision": "RESEARCH_REFERENCE_NOT_SELECTED_FOR_IMPORT",
+      "sources": [
+        "https://github.com/hmin970922/CLIPtone/blob/main/README.md",
+        "https://hmin970922.github.io/CLIPtone/"
+      ]
+    },
+    {
+      "project": "SigLIP / CoreML-Models",
+      "url": "https://github.com/john-rocky/CoreML-Models",
+      "fit": "图像与文字双编码器，可评估风格候选排序，需摄影专用样片校准",
+      "platform": "有CoreML转换和SwiftUI参考；包体、内存、中文与输出数值需实测",
+      "license_screening": "Google模型卡与转换仓库代码标Apache-2.0；采用前仍须固定具体checkpoint和转换产物",
+      "version_note": "旧INT8发布与当前FP16脚本不一致，不采用旧发布描述作为质量证据",
+      "decision": "CANDIDATE_FOR_LOCAL_PROTOTYPE_EVALUATION",
+      "sources": [
+        "https://huggingface.co/google/siglip-base-patch16-224/blob/main/README.md",
+        "https://github.com/john-rocky/CoreML-Models/blob/master/conversion_scripts/convert_siglip.py",
+        "https://github.com/john-rocky/CoreML-Models/blob/master/LICENSE"
+      ]
+    },
+    {
+      "project": "Apple MobileCLIP",
+      "url": "https://github.com/apple-aiml-research/ml-mobileclip",
+      "fit": "官方iOS自定义提示词与端侧图文匹配示例可参考",
+      "license_screening": "代码MIT与模型许可不同；当前LICENSE_MODELS限制为非商业科研并排除产品开发",
+      "decision": "DO_NOT_BUNDLE_CURRENT_RESEARCH_WEIGHTS_IN_PRODUCT",
+      "sources": [
+        "https://github.com/apple-aiml-research/ml-mobileclip/blob/main/ios_app/README.md",
+        "https://github.com/apple-aiml-research/ml-mobileclip/blob/main/LICENSE_MODELS"
+      ]
+    }
+  ],
+  "validation_needed": [
+    "同一张图的不同调色，以及不同主体的相似调色",
+    "混合风格、低置信与无匹配样片",
+    "中文目标与参考图的一致性",
+    "暗调意图与自动曝光建议不冲突",
+    "原片保护、全尺寸输出与真实iPhone性能",
+    "经独立Mac App测试聊天验证集成后的实际App"
+  ],
+  "third_party_code_imported": false,
+  "model_weights_downloaded": false,
+  "photos_uploaded": false,
+  "app_ui_implemented": false
+}
